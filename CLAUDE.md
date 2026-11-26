@@ -96,6 +96,10 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## 三、多人协作同步区(随项目增量更新)
 
+**最后更新:2026-11-26(开发端口 3000 → 3100)**
+
+2026-11-26 A 调整。本机 3000 落在 Windows 系统保留段(Hyper-V/WSL 动态端口 `2974–3073`),服务端 `listen` 报 `EACCES`(非进程占用)。服务端端口改为 **3100**:`server/src/index.ts` 的 `PORT` 与 `web/vite.config.ts` 的 `/api`、`/ws` 代理目标同步修改;README、作业二/三验收清单、`scripts/package-submission.mjs` 的启动说明同步更新。前端仍为 5173,接口路径与契约不变。答辩机若 3100 被占,按 README「端口占用」条目处理。
+
 **最后更新:2026-11-26(作业三 A 侧集成:PR #72/#73 合入 + shared 契约冻结 + 压缩/交通接线 + 验收清单)**
 
 2026-11-26 A 交付。**①PR #72(B 度-2 压缩)与 PR #73(D 拥堵/事件/可达性)已评审并合入 main(`ea24107`/`4f60a60`)**;#73 与 #72 的 CHANGELOG/AI日志 冲突由 A 把 main 合入 D 分支解决。**②`shared/src/index.ts` 冻结 Sprint 3 契约**:`CompressionStats`、`CompressionReportResponse`、`AccessibilityByHighway`、`AccessibilityReport`(含 `profile` 与 `traffic` 摘要)、`AccessibilityTrafficSummary`、`CongestionAnchor`、`CongestionProfile`、`TrafficEventKind`、`TrafficEvent`;`PathResponse` 增加可选 `compression?: { applied, turnVersion }`(非破坏性)。D/B 后续把本地类型改为 re-export 即可,不得再重复定义。压缩边记录(`originalEdgeIds`)留在图模块内部,不下发前端。**③运行时接线**:`/api/path` 新增 `compressed=1|0`(只接受显式值,必须与单模态 `mode` 同用,与 `modes=` 互斥);压缩图按 `(mode, 禁转表版本号)` 惰性构建,**缓存挂在 `ModalRuntime` 实例**上;禁转谓词把合成边 id 映射为压缩边内首/末原图边;路径 `expandPath` 还原原图节点/边;端点落在被压缩节点时透明回退原图并返回 `applied=false`。新增 `GET /api/compression?mode=`。**④保留集补充**:除 issue #63 的五类外,把**禁转 via 节点的一邻域**也保留——真实数据复测发现禁转绕行需要在 via 相邻节点掉头,压缩掉该节点会让压缩路径合法但非最优(542.97 m vs 原图 491.75 m);加入后逐位一致。多跳绕行掉头仍不保证。**⑤交通接线**:`/api/path` 用 `parseTrafficParams(query, TRAFFIC_EVENTS)` 作为 `createModeEdgeWeight` 第 4 参,`server/src/index.ts` 同时传给 `/api/stats`(事件场景暂为空数组)。**⑥验收**:新增 9 项接线测试,全仓 55 文件 469 项、三包 typecheck、ESLint、前端构建全绿;新增 `docs/作业三验收清单.md`。武汉实测:car 532,029/986,418 → 78,955/187,784(节点 85.16%、边 80.96%);同一保留节点对压缩/原图路径逐位一致;walk 禁转闭环 451.42→491.75→恢复、版本 +1;hour=8.5 时间 212.93→365.87 s、`congestion=off` 回基线;可达性 5/15/30 分钟 5,117/116,265/273,652 节点。**已知**:`data/derived/wuhan-turns.sqlite` car 数据集存在 missing-segment(ordinal 49),服务拒绝覆盖(409),car 禁转写入演示改用 walk;端到端路径耗时被 O(V) 吸附主导,搜索内核 6.25×(B)。

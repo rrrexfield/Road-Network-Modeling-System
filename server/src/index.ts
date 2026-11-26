@@ -1,5 +1,5 @@
 /**
- * 服务端入口:装载路网 → 构建有向拓扑与图 → 注册 REST/WS,监听 3000。
+ * 服务端入口:装载路网 → 构建有向拓扑与图 → 注册 REST/WS,监听 3100。
  */
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
@@ -17,7 +17,7 @@ const DATA_URL = new URL('../../data/derived/wuhan-roads.json', import.meta.url)
 const TURNS_DB_PATH = fileURLToPath(
   new URL('../../data/derived/wuhan-turns.sqlite', import.meta.url),
 );
-const PORT = 3000;
+const PORT = 3100;
 
 /**
  * 服务端预置交通事件场景(Sprint 3 · issue #65)。

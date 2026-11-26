@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Changed(开发端口 3000 → 3100)
+
+- 服务端监听端口由 3000 改为 **3100**（`server/src/index.ts` 的 `PORT`），`web/vite.config.ts` 的 `/api`、`/ws` 代理目标同步改为 3100。原因：3000 在部分 Windows 机器上落在系统保留段（Hyper-V/WSL 动态端口，本机为 `2974–3073`），`listen` 直接报 `EACCES`，改端口比改系统端口保留更稳妥。前端仍为 5173，接口路径、契约与行为不变。
+- 同步更新 README（目录树、启动步骤、端口占用说明）、`docs/作业二验收清单.md`（产出物、风险表、部署命令、现场自检）、`docs/作业三验收清单.md`（§5 前置）、`docs/作业三进度汇报.md`（已知边界）与 `scripts/package-submission.mjs`（打包 README 启动说明）。
+
 ### Added(作业三 A 侧交付：契约冻结、压缩/原图路径切换与交通接线,issue #69/#74)
 
 - **PR #72（B 的度-2 压缩）与 PR #73（D 的拥堵/事件/可达性）已由 A 评审并合入 main**；#73 与 #72 在 CHANGELOG/AI日志 上冲突，由 A 把 main 合入 D 的分支并保留双方条目后合并。
