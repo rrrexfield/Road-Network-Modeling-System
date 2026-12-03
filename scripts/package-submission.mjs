@@ -97,7 +97,7 @@ function main() {
     '',
     '```bash',
     'npm install',
-    'npm run dev        # 服务端 http://127.0.0.1:3000 · 前端 http://localhost:5173',
+    'npm run dev        # 服务端 http://127.0.0.1:3100 · 前端 http://localhost:5173',
     '```',
     '',
     '环境要求：Node ≥ 22.13（`node:sqlite` 自 22.13.0 起无需实验标志）、npm 10+、建议 8 GB 以上内存。',
