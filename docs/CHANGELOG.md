@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Added(作业四 · B A\* 搜索 + 搜索轨迹 + 大规模性能,issue #82)
+
+- 新增 `server/src/graph/astar.ts`:`astar`(A\* 最短路,边扩展状态空间 + 禁转,签名与 `dijkstraWithTurnRestrictions` 前 5 参对齐、追加 `heuristic`/`trace` 两可选参;PQ key 由 `g` 换成 `f = g + h(node)`,复用 `TurnRestrictionPredicate`/`ReadonlyAdjacency`/`CompressedGraph`)+ `createHaversineHeuristic`(`h = haversine/maxSpeed`,距离域缺省 `maxSpeed=1`,时间域取全网速度上界;三角不等式证一致 ⇒ 可采纳)。
+- 搜索轨迹:`AStarTrace`(`steps` 逐步 g/h/f、`frontiers` 快照、`path`、`expandedEdges`/`poppedEntries`/`elapsedMs`),采样口径 `maxSteps`/`frontierEvery`/`maxFrontierSnapshots`/`frontierSize` 设上限、确定性可复现(仅 `elapsedMs` 非确定);`priority-queue.ts` 新增只读 `peekTop(k)` 供 frontier 快照取 f 前 k。`trace` 缺省关闭 → 零额外开销。
+- 新增 11 项单测(最优性/禁转/压缩图一致/时间域启发式/轨迹一致/采样口径/合成 10 万边烟测)+ 1 项武汉真实数据基准(默认 skip,`RUN_BENCH=1` 时跑)。全仓 432 项测试(53 文件)、shared/server/web 三包 typecheck、全仓 ESLint 全绿。
+- 武汉实测(未过滤基图 627,898 节点 / 1,194,218 有向边 → 压缩 100,905 / 252,254,压缩比 83.9%/78.9%):压缩图 A\* 单次查询 **0.02–0.18 ms**(远低于任务书 100 ms 预算);原始基图 A\* 410–1,322 ms,为 Dijkstra(2,285–4,501 ms)的 1.7–8.8×;轨迹默认采样口径额外开销约 54 ms(~13%)。详见 `docs/plans/b-sprint4-astar.md`。未改 A/C/D/E 目录与 shared 契约,轨迹类型交 A 冻结。
+
 ### Fixed(D Sprint 4 第一批:issue #78 两处评审后续 + API 文档)
 
 - `server/src/weights/routes.ts`:`/api/stats` 缓存键纳入 `congestionDisabled`——修复 `hour=8.5` 与 `hour=8.5&congestion=off` 互相污染(第二次命中第一次缓存返回拥堵统计);事件按口径不纳入键。

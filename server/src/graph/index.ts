@@ -5,6 +5,16 @@ export {
   dijkstraWithTurnRestrictions,
   type TurnRestrictionPredicate,
 } from './turn-restricted-dijkstra.js';
+export {
+  astar,
+  createHaversineHeuristic,
+  type HeuristicFn,
+  type AStarResult,
+  type AStarTrace,
+  type AStarTraceStep,
+  type AStarFrontierSnapshot,
+  type AStarTraceOptions,
+} from './astar.js';
 export type { PathResult, TopologyStats } from '@gisalgo/shared';
 export { connectedComponents, computeTopologyStats } from './components.js';
 export {
