@@ -61,12 +61,23 @@ const STATS_CACHE_LIMIT = 32;
 /** 可达性缓存上限(限界 Dijkstra 单次 O(E log V),结果按参数缓存复用)。 */
 const ACCESSIBILITY_CACHE_LIMIT = 16;
 
-/** 归一化配置 → 稳定缓存 key;覆盖表排序后生成,与查询串输入顺序无关。 */
-function profileCacheKey(profile: WeightProfile, hourOfDay?: number): string {
+/** 归一化配置 + 交通条件(统计侧) → 稳定缓存 key;覆盖表排序后生成,与查询串输入顺序无关。 */
+function profileCacheKey(
+  profile: WeightProfile,
+  traffic?: Pick<TrafficConditions, 'hourOfDay' | 'congestionDisabled'>,
+): string {
   const overrides = Object.entries(profile.speedOverridesKmh).sort(([a], [b]) =>
     a.localeCompare(b),
   );
-  return JSON.stringify([profile.metric, profile.speedFactor, overrides, hourOfDay ?? null]);
+  return JSON.stringify([
+    profile.metric,
+    profile.speedFactor,
+    overrides,
+    traffic?.hourOfDay ?? null,
+    // congestionDisabled 必须入键:hour 相同但拥堵开/关是两种统计口径(issue #78)。
+    // 事件不纳入——事件按既定口径不计入统计(统计描述路网固有属性)。
+    traffic?.congestionDisabled === true,
+  ]);
 }
 
 /**
@@ -150,11 +161,15 @@ function parseAccessibilityParams(
   };
 }
 
-/** 等时圈响应:报告 + 口径说明(随响应下发,前端无需硬编码)。 */
-type AccessibilityResponse = AccessibilityReport & {
-  notes?: typeof ACCESSIBILITY_NOTES;
-  error?: string;
-};
+/** 错误信封:仓库统一约定 { error: { message } }(server/src/api/routes.ts 同款)。 */
+interface ErrorEnvelope {
+  error: { message: string };
+}
+
+/** 构造错误信封响应(issue #78:报告体只在 200 时返回)。 */
+function errorEnvelope(message: string): ErrorEnvelope {
+  return { error: { message } };
+}
 
 /** 等时圈口径说明随响应下发,前端无需硬编码。 */
 const ACCESSIBILITY_NOTES = {
@@ -177,8 +192,7 @@ export async function registerWeightRoutes(
 
   const statsCache = new Map<string, NetworkStats>();
   const statsFor = (profile: WeightProfile, traffic?: TrafficConditions): NetworkStats => {
-    const hourOfDay = traffic?.hourOfDay;
-    const key = profileCacheKey(profile, hourOfDay);
+    const key = profileCacheKey(profile, traffic);
     const cached = statsCache.get(key);
     if (cached !== undefined) return cached;
     const stats = computeNetworkStats(network, { profile, topology, traffic });
@@ -263,27 +277,19 @@ export async function registerWeightRoutes(
     );
   });
 
-  app.get('/api/accessibility', (request, reply): AccessibilityResponse => {
+  app.get('/api/accessibility', (request, reply) => {
     const query = (request.query ?? {}) as Record<string, unknown>;
     const params = parseAccessibilityParams(query, events);
     if (params === null) {
-      void reply.code(400);
-      return {
-        originNode: -1,
-        budgetSeconds: 0,
-        mode: 'car',
-        reachableNodeCount: 0,
-        reachableEdgeCount: 0,
-        reachableLengthMeters: 0,
-        byHighway: [],
-        truncated: false,
-        profile: DEFAULT_WEIGHT_PROFILE,
-        traffic: null,
-        error: 'origin(起点节点 id,非负整数)为必填;budget(分钟,默认 15)可选',
-      };
+      // 错误走统一信封,报告体只在 200 时返回(issue #78)。
+      return reply
+        .code(400)
+        .send(errorEnvelope('origin(起点节点 id,非负整数)为必填;budget(分钟,默认 15)可选'));
+    }
+    if (!network.nodes.has(params.originNode)) {
+      return reply.code(404).send(errorEnvelope(`起点节点 ${params.originNode} 不存在`));
     }
     const report = accessibilityFor(params);
-    if (!network.nodes.has(params.originNode)) void reply.code(404);
     return { ...report, notes: ACCESSIBILITY_NOTES };
   });
 }
