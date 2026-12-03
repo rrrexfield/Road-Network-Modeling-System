@@ -176,9 +176,36 @@ describe('Sprint 3 路由', () => {
 
       const missing = await fetch(`${baseUrl}/api/accessibility`);
       expect(missing.status).toBe(400);
+      // 错误走统一信封 { error: { message } },不带报告体(issue #78)
+      const missingBody = (await missing.json()) as { error: { message: string } };
+      expect(missingBody.error.message).toContain('origin');
 
       const unknown = await fetch(`${baseUrl}/api/accessibility?origin=42`);
       expect(unknown.status).toBe(404);
+      const unknownBody = (await unknown.json()) as { error: { message: string } };
+      expect(unknownBody.error.message).toContain('42');
+    });
+  });
+
+  it('/api/stats 缓存键区分拥堵开/关:hour=8.5 与 hour=8.5&congestion=off 不互相污染(issue #78)', async () => {
+    await withApp(async (baseUrl) => {
+      const congested = (await (
+        await fetch(`${baseUrl}/api/stats?hour=8.5`)
+      ).json()) as NetworkStats;
+      const uncongested = (await (
+        await fetch(`${baseUrl}/api/stats?hour=8.5&congestion=off`)
+      ).json()) as NetworkStats;
+      // 关闭拥堵后时间应回落到与基线一致(该小网 8.5 槽拥堵系数 > 1)
+      const baseline = (await (await fetch(`${baseUrl}/api/stats`)).json()) as NetworkStats;
+      expect(uncongested.totalTravelSeconds).toBe(baseline.totalTravelSeconds);
+      expect(congested.totalTravelSeconds).toBeGreaterThan(uncongested.totalTravelSeconds);
+      // 里程口径恒定
+      expect(uncongested.totalLengthMeters).toBe(congested.totalLengthMeters);
+      // 复发顺序无关:先 off 再 on 也不得污染
+      const onAfterOff = (await (
+        await fetch(`${baseUrl}/api/stats?hour=8.5`)
+      ).json()) as NetworkStats;
+      expect(onAfterOff.totalTravelSeconds).toBe(congested.totalTravelSeconds);
     });
   });
 
