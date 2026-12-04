@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Fixed(转向限制编辑器 · 道路方向箭头)
+
+- 禁转绘制改为读取当前模态的 Way 几何，选择与 `angleDelta` 最吻合的驶入道路臂和目标道路臂；普通禁转绘制带箭头的红色曲线，掉头只在目标道路臂绘制纯红线，不再生成容易随缩放漂移的箭头尖端。
+- 道路几何缺失时保留旧示意弧线降级，不伪造道路方向；路径判定、禁转保存接口和数据库口径均未改变。
+
 ### Added(作业四 · B A\* 搜索 + 搜索轨迹 + 大规模性能,issue #82)
 
 - 新增 `server/src/graph/astar.ts`:`astar`(A\* 最短路,边扩展状态空间 + 禁转,签名与 `dijkstraWithTurnRestrictions` 前 5 参对齐、追加 `heuristic`/`trace` 两可选参;PQ key 由 `g` 换成 `f = g + h(node)`,复用 `TurnRestrictionPredicate`/`ReadonlyAdjacency`/`CompressedGraph`)+ `createHaversineHeuristic`(`h = haversine/maxSpeed`,距离域缺省 `maxSpeed=1`,时间域取全网速度上界;三角不等式证一致 ⇒ 可采纳)。
