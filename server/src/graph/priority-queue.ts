@@ -31,6 +31,17 @@ export class PriorityQueue<T> {
     return top;
   }
 
+  /**
+   * 返回堆中 key 最小的前 k 个条目的副本（按 key 升序），不修改堆。
+   * O(n log n)，仅供搜索轨迹（frontier 快照）等诊断用途，不入热路径。
+   */
+  peekTop(k: number): QueueEntry<T>[] {
+    return [...this.heap]
+      .sort((a, b) => a.key - b.key)
+      .slice(0, k)
+      .map((e) => ({ key: e.key, value: e.value }));
+  }
+
   private siftUp(i: number): void {
     const heap = this.heap;
     while (i > 0) {
