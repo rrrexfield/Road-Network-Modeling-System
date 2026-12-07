@@ -18,6 +18,59 @@
 - 禁转绘制改为读取当前模态的 Way 几何，选择与 `angleDelta` 最吻合的驶入道路臂和目标道路臂；普通禁转绘制带箭头的红色曲线，掉头只在目标道路臂绘制纯红线，不再生成容易随缩放漂移的箭头尖端。
 - 道路几何缺失时保留旧示意弧线降级，不伪造道路方向；路径判定、禁转保存接口和数据库口径均未改变。
 
+### Added(作业四 · B A\* 搜索 + 搜索轨迹 + 大规模性能,issue #82)
+
+- 新增 `server/src/graph/astar.ts`:`astar`(A\* 最短路,边扩展状态空间 + 禁转,签名与 `dijkstraWithTurnRestrictions` 前 5 参对齐、追加 `heuristic`/`trace` 两可选参;PQ key 由 `g` 换成 `f = g + h(node)`,复用 `TurnRestrictionPredicate`/`ReadonlyAdjacency`/`CompressedGraph`)+ `createHaversineHeuristic`(`h = haversine/maxSpeed`,距离域缺省 `maxSpeed=1`,时间域取全网速度上界;三角不等式证一致 ⇒ 可采纳)。
+- 搜索轨迹:`AStarTrace`(`steps` 逐步 g/h/f、`frontiers` 快照、`path`、`expandedEdges`/`poppedEntries`/`elapsedMs`),采样口径 `maxSteps`/`frontierEvery`/`maxFrontierSnapshots`/`frontierSize` 设上限、确定性可复现(仅 `elapsedMs` 非确定);`priority-queue.ts` 新增只读 `peekTop(k)` 供 frontier 快照取 f 前 k。`trace` 缺省关闭 → 零额外开销。
+- 新增 11 项单测(最优性/禁转/压缩图一致/时间域启发式/轨迹一致/采样口径/合成 10 万边烟测)+ 1 项武汉真实数据基准(默认 skip,`RUN_BENCH=1` 时跑)。全仓 481 项测试(57 文件)、shared/server/web 三包 typecheck、全仓 ESLint 全绿。
+- 武汉实测(未过滤基图 627,898 节点 / 1,194,218 有向边 → 压缩 100,905 / 252,254,压缩比 83.9%/78.9%):压缩图 A\* 单次查询 **0.02–0.18 ms**(远低于任务书 100 ms 预算);原始基图 A\* 410–1,322 ms,为 Dijkstra(2,285–4,501 ms)的 1.7–8.8×;轨迹默认采样口径额外开销约 54 ms(~13%)。详见 `docs/plans/b-sprint4-astar.md`。未改 A/C/D/E 目录与 shared 契约,轨迹类型交 A 冻结。
+
+### Fixed(D Sprint 4 第一批:issue #78 两处评审后续 + API 文档)
+
+- `server/src/weights/routes.ts`:`/api/stats` 缓存键纳入 `congestionDisabled`——修复 `hour=8.5` 与 `hour=8.5&congestion=off` 互相污染(第二次命中第一次缓存返回拥堵统计);事件按口径不纳入键。
+- `/api/accessibility` 400/404 改为仓库统一错误信封 `{ error: { message } }`(server/src/api/routes.ts 同款),报告体只在 200 时返回;新增响应体断言测试。
+- 新增 `docs/api-weights.md`:权重与统计 5 个端点的 API 文档(通用参数表、合成口径、错误信封、缓存行为),Sprint 4 DoD 的 API 文档交付(D 部分)。
+
+### Changed(开发端口 3000 → 3100)
+
+- 服务端监听端口由 3000 改为 **3100**（`server/src/index.ts` 的 `PORT`），`web/vite.config.ts` 的 `/api`、`/ws` 代理目标同步改为 3100。原因：3000 在部分 Windows 机器上落在系统保留段（Hyper-V/WSL 动态端口，本机为 `2974–3073`），`listen` 直接报 `EACCES`，改端口比改系统端口保留更稳妥。前端仍为 5173，接口路径、契约与行为不变。
+- 同步更新 README（目录树、启动步骤、端口占用说明）、`docs/作业二验收清单.md`（产出物、风险表、部署命令、现场自检）、`docs/作业三验收清单.md`（§5 前置）、`docs/作业三进度汇报.md`（已知边界）与 `scripts/package-submission.mjs`（打包 README 启动说明）。
+
+### Added(作业三 A 侧交付：契约冻结、压缩/原图路径切换与交通接线,issue #69/#74)
+
+- **PR #72（B 的度-2 压缩）与 PR #73（D 的拥堵/事件/可达性）已由 A 评审并合入 main**；#73 与 #72 在 CHANGELOG/AI日志 上冲突，由 A 把 main 合入 D 的分支并保留双方条目后合并。
+- `shared/src/index.ts` 冻结 Sprint 3 契约：`CompressionStats`、`CompressionReportResponse`、`AccessibilityByHighway`、`AccessibilityReport`（含 `profile` 与 `traffic` 摘要，补齐 D 草案遗漏）、`AccessibilityTrafficSummary`、`CongestionAnchor`、`CongestionProfile`、`TrafficEventKind`、`TrafficEvent`；`PathResponse` 增加可选 `compression?: { applied, turnVersion }`（非破坏性）。压缩边记录（`originalEdgeIds` 等）保留在图模块内部，不上线到前端。
+- `server/src/api/routes.ts`：`/api/path` 新增 `compressed=1|0`（只接受显式值，其它 400；必须与单模态 `mode` 同用）：在压缩图上用 `dijkstraWithTurnRestrictions` 求解，禁转谓词把合成边 id 映射为压缩边内**首/末原图边**，路径用 `expandPath` 还原为原图节点/边序列，距离/时间仍按逐原边权重求和；端点落在被压缩节点时**透明回退原图**并返回 `applied=false`。新增 `GET /api/compression?mode=` 返回压缩前后规模、压缩比、保留节点数、构建耗时与禁转版本（400/501/503 与既有错误码一致）。
+- `server/src/api/modal-runtime.ts`：压缩图按 `(mode, 禁转表版本号)` 惰性构建并**缓存于运行时实例**（随 LRU 淘汰释放）；换乘端点用 C 的 `matchTransferConnections` 在本模态节点表上匹配（`buildTransferLinks` 需要另一模态节点表，单模态请求构造其它模态会触发 LRU 抖动与 GB 级内存），是连接表端点的保守超集；禁转 via 节点的一邻域也纳入保留集——真实数据复测发现禁转绕行需要在 via 相邻节点掉头，压缩掉该节点会让压缩路径合法但非最优。
+- `/api/path` 的交通参数：`parseTrafficParams(query, trafficEvents)` 作为 `createModeEdgeWeight` 第 4 参，`server/src/index.ts` 组装 `TRAFFIC_EVENTS` 并同时传给 `/api/stats`（先为空数组，事件影响由单测与路由级注入场景证明）。
+- 新增 `server/src/api/compression-routes.test.ts` 9 项：保留端点压缩/原图逐位一致、被压缩端点回退、禁转保存后版本 +1 与绕行、换乘端点保留、hour/congestion=off/预置封闭事件、`compressed` 非法组合 400、`/api/compression` 200/400/501/503。全仓 **55 文件 469 项测试**、三包 typecheck、ESLint、前端构建全绿。
+- 武汉实测（本机真实派生数据）：car 532,029 节点/986,418 有向边 → 78,955/187,784（节点 **85.16%**、边 **80.96%**，压缩 5,191 ms）；同一保留节点对 2 km 路径压缩/原图 `nodeIds/edgeIds/coordinates` 逐位一致（212.93239581397935 s vs …933 s），6 km 路径同样一致；walk 五路口禁转闭环 451.42 m → 491.75 m（压缩/原图一致）→ 清空恢复，版本 +1 与重建 5,874 ms；`hour=8.5` 时间从 212.93 s → 365.87 s 且 `congestion=off` 精确回基线；可达性 5/15/30 分钟为 5,117/116,265/273,652 节点，15 分钟高峰期收缩到 25,932 节点。新增 `docs/作业三验收清单.md`。
+- 真实数据已知问题：`data/derived/wuhan-turns.sqlite` 的 car 数据集存在 `missing-segment`（ordinal 49），服务按设计拒绝覆盖（409），car 禁转写入演示改用 walk；该文件为 gitignore 派生生成物，重建派生数据即可恢复。端到端路径耗时被 O(V) 坐标吸附主导（约 0.18 s/请求），压缩搜索收益在 API 层被掩盖，搜索内核公平基准 6.25×（B）。
+
+### Added(D 作业三交付:拥堵/事件时间槽权重 + 等时圈可达性,issue #65)
+
+- `server/src/weights/traffic.ts`(新增):确定性时间槽拥堵模型——30 分钟槽(可配),槽系数=锚点日曲线在槽中点的线性插值 × 等级敏感度,槽内恒定保证"同输入同结果";路段级事件(closure 封闭 → 不可通行 / incident 降速乘子连乘,activeHours 控生效窗口)。合成顺序钉死:有效速度 = 基础速度 ÷ 拥堵系数 × 事件乘子;拥堵/降速只作用 time 口径,封闭对 time/distance 均生效。
+- `createModeEdgeWeight` 增加可选第 4 参 `TrafficConditions`,缺省与 Sprint 2 逐位一致(零回归);交通参数解析 `parseTrafficParams` 与既有 `parseWeightProfileParams` 同在 routes.ts 收口,`/api/path` 与 `/api/stats` 共用。`/api/stats` 传 `hour` 后时间口径随时间槽变化、里程口径不变,事件不计入统计(统计描述路网固有属性)。
+- `server/src/weights/accessibility.ts`(新增):等时圈可达性——限界 Dijkstra(预算早停,与 B 的全路径搜索职责分离),时间权重与 /api/path 同源;口径:按边统计里程、两端均可达才计入(way 横跨边界会高估)。新端点 `GET /api/accessibility`(随 registerWeightRoutes 注册,A 无需额外接线),400/404 语义明确,结果按参数缓存。
+- 新端点 `GET /api/weights/traffic` 下发默认拥堵曲线/敏感度/预置事件,供前端面板与 E 的时间轴动画(issue #66)对齐。
+- 前端:权重面板新增"时段模拟"区(0–24h 滑杆 + 拥堵/事件开关,onChange 增量第二参数);统计面板新增可达性卡片(起点/预算/模态 + KPI + 分等级可达里程条形图,接口未就绪显示占位态);demo 页端到端接线。
+- shared/ 契约字段草案(AccessibilityReport 等)已提交 A 冻结(见 docs/plans/d-sprint3-weights-stats.md §2.3),冻结前类型留在 D 模块;武汉实测数值待 A/C 在有 data/wuhan.json 的机器回填(命令已给)。全仓 53 文件 450 项测试、三包 typecheck、ESLint、改动文件 Prettier 全绿;只改 D 目录。
+
+### Added(作业三 · B 度-2 节点压缩 + 压缩图/原图双向映射,issue #64)
+
+- 新增 `server/src/graph/compression.ts`:`compressTopology` 度-2 节点压缩(连续直行路段合并为压缩边)。判定口径按**去重后的邻居数** `|{w | 存在边 v→w 或 w→v }| == 2`(不得用有向度),保留集五类——语义保留节点(禁转 via/换乘端点,由 `protectedNodes` 传入)、属性变化点(`wayBoundary.hasBoundary`)、方向模式变化点(非「干净直通」)、链端点(邻居数≠2)、纯环(整体保留)。压缩边记录 `originalEdgeIds` + 起止原图节点 + Σ 原边 Haversine 长度;压缩图满足 `ReadonlyAdjacency`,可直接供禁转/多模态寻路。
+- `CompressedGraph.expandEdgeIds` / `expandPath` 实现压缩路径→原图边/节点序列的逐边还原;`compressEdgeWeight` 按「逐原边求权再求和」构造压缩边权(时间口径不先平均速度再乘总长)。
+- 新增 10 项单元测试(直行链、双向路中间点、保留集各场景、路径还原一致、权重累计);graph 模块 47 项测试、server typecheck、ESLint 全绿。
+- 武汉实测(car 模态):532,029 节点 / 986,418 有向边 → 78,780 节点 / 187,570 有向边,节点压缩比 **85.2%**、边压缩比 **81.0%**(压缩耗时约 7.3 s);公平口径(两边均预计算边长)下随机保留节点对查询提速 **6.25×**。实现说明见 `docs/plans/b-sprint3-compression.md`。
+### Documentation(C 对接B压缩结果，issue #71，2026-11-26)
+
+- 对比报告补入B的car压缩规模和20组保留节点查询结果，区分报告数据、代码核对和未完成的A端到端接线；注明禁转原边映射、换乘未纳入本轮实测及任意起终点语义限制。未重复性能实验。
+
+### Documentation(C 作业三对比报告准备，2026-11-21)
+
+- 整理压缩效果对比报告的拓扑口径、已交付输入证据及待B提供的数据；所有压缩规模和耗时明确标待补，不新增重复实验或宣称验收完成。
+- 更新C交接说明，记录PR #68已由A批准并合入main。
+
 ### Added(作业三看板就位与 C 压缩输入合入,issue #63/#64/#65/#66/#69,PR #68)
 
 - PR #68 由 A 评审通过并合入 main(`556c274`):C 的作业三压缩输入接口——`CompressionWayIndex`(道路属性只读查询与属性边界比较)、`collectCompressionProtectedNodes`(禁转/换乘语义保留集合并)、`PersistentTurnService.getCompressionState()`(当前实际禁转 via 节点 + 实例内版本号,成功保存后递增、失败不变,不新增持久化表)。A 本地复核:全仓 411 项测试(51 文件)、shared/server/web 三包 typecheck、全仓 ESLint、前端生产构建全绿。

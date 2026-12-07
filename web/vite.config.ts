@@ -5,8 +5,8 @@ export default defineConfig({
     port: 5173,
     open: true,
     proxy: {
-      '/api': 'http://127.0.0.1:3000',
-      '/ws': { target: 'ws://127.0.0.1:3000', ws: true },
+      '/api': 'http://127.0.0.1:3100',
+      '/ws': { target: 'ws://127.0.0.1:3100', ws: true },
     },
   },
   optimizeDeps: {
