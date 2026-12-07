@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### Added(作业四 A 侧:A* 搜索回放接线,issue #81/#82)
+
+- `shared/src/index.ts` 冻结 `SearchTraceStep`、`SearchTraceFrontierEntry`、`SearchTraceFrontierSnapshot`、`SearchTrace`,并在 `PathResponse` 增加可选 `trace`(非破坏性);graph 模块的 `AStarTrace.path` 在 API 层映射为 `finalPath`。
+- `/api/path` 新增 `algorithm=dijkstra|astar`(缺省 dijkstra)与 `trace=1|0`(缺省关闭,仅 astar 可用);`trace` 与 `modes=`、`compressed=1` 互斥,`algorithm=astar` 与 `modes=` 互斥,非法值 400。A\* 复用既有权重、禁转谓词与压缩/原图分支;压缩图不带 trace 时按 `expandPath` 还原。
+- 时间口径启发式必须显式传入:无交通时用当前 profile 下最大有效速度;拥堵启用时按曲线/等级敏感度的最坏除数与事件乘子构造可采纳上界,避免 graph 模块缺省距离启发式对秒权重高估。
+- `web/src/api-client.ts` 的 `buildPathQuery` / `fetchPath` 新增可选 `PathRunOptions { algorithm, trace }`,缺省请求不变。
+- 测试:路由级 A\*/trace 一致性、time 口径可采纳性、400 组合、压缩图 A\* 一致;api-client 参数透传。全仓 56 文件 490 项通过(1 项基准跳过),三包 typecheck、ESLint、前端构建全绿。
+- 真实武汉实测:walk 16.0 km 路径 `algorithm=astar` 与 Dijkstra `distance=15991.748752` 完全一致;`trace=1` 返回 10,000 steps / 1,000 frontiers / 62,427 expanded;`metric=time&hour=8.5` 下 21,139.335578 也一致;非法组合均 400。
+
 ### Added(作业四 · B A\* 搜索 + 搜索轨迹 + 大规模性能,issue #82)
 
 - 新增 `server/src/graph/astar.ts`:`astar`(A\* 最短路,边扩展状态空间 + 禁转,签名与 `dijkstraWithTurnRestrictions` 前 5 参对齐、追加 `heuristic`/`trace` 两可选参;PQ key 由 `g` 换成 `f = g + h(node)`,复用 `TurnRestrictionPredicate`/`ReadonlyAdjacency`/`CompressedGraph`)+ `createHaversineHeuristic`(`h = haversine/maxSpeed`,距离域缺省 `maxSpeed=1`,时间域取全网速度上界;三角不等式证一致 ⇒ 可采纳)。

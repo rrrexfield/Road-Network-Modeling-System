@@ -153,6 +153,14 @@ export interface PathWeightParams {
   speedOverridesKmh?: Record<string, number>;
 }
 
+/** 路径求解算法与回放选项（作业四，issue #81/#82）。 */
+export interface PathRunOptions {
+  /** 求解算法；缺省 dijkstra，保持既有行为。 */
+  algorithm?: 'dijkstra' | 'astar';
+  /** 是否请求 A* 搜索轨迹；仅 `algorithm === 'astar'` 时有效。 */
+  trace?: boolean;
+}
+
 /**
  * 构造 `/api/path` 的查询串(纯函数,便于单测)。
  *
@@ -162,6 +170,7 @@ export interface PathWeightParams {
  * @param mode 单模态交通模态;缺省表示走基础图
  * @param modes 跨模态的有序模态序列;少于 2 个不下发
  * @param profile 全局权重参数;缺省则用服务端默认值
+ * @param run 求解算法与 A* 轨迹选项;缺省不下发,保持既有请求不变
  */
 export function buildPathQuery(
   from: [number, number],
@@ -170,6 +179,7 @@ export function buildPathQuery(
   mode?: TravelMode,
   modes?: TravelMode[],
   profile?: PathWeightParams,
+  run?: PathRunOptions,
 ): string {
   const query = new URLSearchParams({
     from: `${from[0]},${from[1]}`,
@@ -184,6 +194,9 @@ export function buildPathQuery(
   if (overridePairs.length > 0) {
     query.set('speedKmh', overridePairs.map(([highway, speed]) => `${highway}:${speed}`).join(','));
   }
+  // 作业四(issue #81/#82):算法与轨迹参数只在显式给出时下发。
+  if (run?.algorithm !== undefined) query.set('algorithm', run.algorithm);
+  if (run?.trace !== undefined) query.set('trace', run.trace ? '1' : '0');
   const base = query.toString();
   // 跨模态：有序的模态序列，逗号分隔；少于 2 个不构成跨模态，按单模态处理。
   // 逗号是 RFC 3986 允许直接出现在查询串中的字符，这里保留字面量以便阅读与调试。
@@ -205,6 +218,7 @@ export function buildPathQuery(
  * @param modes 跨模态的**有序**模态序列（至少 2 个）。缺省或长度不足 2 时不下发，
  *   响应为单模态路径（无 `segments`）。
  * @param profile 全局权重参数（速度系数与等级限速覆盖）；缺省则用服务端默认值。
+ * @param run 求解算法与 A* 轨迹选项；缺省不下发，保持既有请求不变。
  */
 export async function fetchPath(
   from: [number, number],
@@ -213,8 +227,9 @@ export async function fetchPath(
   mode?: TravelMode,
   modes?: TravelMode[],
   profile?: PathWeightParams,
+  run?: PathRunOptions,
 ): Promise<PathFetchResult> {
-  const query = buildPathQuery(from, to, metric, mode, modes, profile);
+  const query = buildPathQuery(from, to, metric, mode, modes, profile, run);
   try {
     const res = await fetch(`/api/path?${query}`);
     if (res.status === 404) return { ok: false, reason: 'unreachable' };

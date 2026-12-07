@@ -9,23 +9,35 @@ import type {
   PathResult,
   TrafficEvent,
   TravelMode,
+  WeightProfile,
   WSMessage,
 } from '@gisalgo/shared';
 import type { LoadedNetwork } from '../io/loader.js';
 import {
+  astar,
   compressEdgeWeight,
+  createHaversineHeuristic,
   dijkstra,
   dijkstraWithTurnRestrictions,
+  type AStarTrace,
   type EdgeWeightFn,
   type Graph,
+  type HeuristicFn,
   type ReadonlyAdjacency,
   type TurnRestrictionPredicate,
 } from '../graph/index.js';
 import {
+  BIKE_SPEED_KMH,
   createModeEdgeWeight,
+  DEFAULT_SPEED_KMH,
+  effectiveModeSpeedKmh,
+  normalizeCongestionProfile,
   normalizeWeightProfile,
   parseTrafficParams,
   parseWeightProfileParams,
+  UNKNOWN_HIGHWAY,
+  WALK_SPEED_KMH,
+  type TrafficConditions,
 } from '../weights/index.js';
 import { registerModalRoutes, parseMode } from './modal-routes.js';
 import { findMultimodalPath, parseModeSequence, snapToNode } from './multimodal-path.js';
@@ -80,6 +92,86 @@ export function parseCompressedFlag(raw: unknown): boolean | null {
   if (raw === '1' || raw === 'true') return true;
   if (raw === '0' || raw === 'false') return false;
   return null;
+}
+
+/** 路径求解算法；缺省 dijkstra（保持既有行为）。 */
+export function parseAlgorithm(raw: unknown): 'dijkstra' | 'astar' | null {
+  if (raw === undefined) return 'dijkstra';
+  if (raw === 'dijkstra' || raw === 'astar') return raw;
+  return null;
+}
+
+/** 是否记录 A* 搜索轨迹；缺省关闭。 */
+export function parseTraceFlag(raw: unknown): boolean | null {
+  if (raw === undefined) return false;
+  if (raw === '1' || raw === 'true') return true;
+  if (raw === '0' || raw === 'false') return false;
+  return null;
+}
+
+/**
+ * 时间权重下的速度上界（米/秒），供 A* 启发式使用。
+ *
+ * 有效速度 = (覆盖限速 ?? 模态默认限速) × 全局速度系数 ÷ 拥堵系数 × 事件乘子。
+ * 取各等级与覆盖下的最大有效速度；拥堵系数可能 < 1（畅通快于限速），故再除以
+ * 最小拥堵系数（截到 1）与最大事件乘子（>1 才计入）。得到的是任意边速度的上界，
+ * 因而 `h = 球面距离 / 上界` 可采纳。计算异常一律回退 0（h=0 恒可采纳）。
+ */
+function maxTimeMetricSpeedMps(
+  mode: TravelMode,
+  profile: WeightProfile,
+  traffic: TrafficConditions | undefined,
+): number {
+  const highways = new Set<string>([
+    ...Object.keys(DEFAULT_SPEED_KMH),
+    ...Object.keys(WALK_SPEED_KMH),
+    ...Object.keys(BIKE_SPEED_KMH),
+    ...Object.keys(profile.speedOverridesKmh),
+    UNKNOWN_HIGHWAY,
+    'busway',
+  ]);
+  let maxKmh = 0;
+  for (const highway of highways) {
+    maxKmh = Math.max(maxKmh, effectiveModeSpeedKmh(mode, highway, profile));
+  }
+  if (!Number.isFinite(maxKmh) || maxKmh <= 0) return 0;
+
+  let speedMultiplier = 1;
+  if (traffic?.congestion !== undefined) {
+    const congestion = normalizeCongestionProfile(traffic.congestion);
+    const minCurve = Math.min(...congestion.curve.map(([, factor]) => factor));
+    const sensitivities = Object.values(congestion.highwaySensitivity);
+    const minSensitivity = sensitivities.length === 0 ? 1 : Math.min(...sensitivities);
+    const minDivisor = Math.min(1, minCurve * minSensitivity);
+    if (!Number.isFinite(minDivisor) || minDivisor <= 0) return 0;
+    speedMultiplier /= minDivisor;
+  }
+  for (const event of traffic?.events ?? []) {
+    const factor = event.speedFactor;
+    if (typeof factor === 'number' && Number.isFinite(factor) && factor > 1) {
+      speedMultiplier *= factor;
+    }
+  }
+
+  const maxMps = (maxKmh * speedMultiplier) / 3.6;
+  return Number.isFinite(maxMps) && maxMps > 0 ? maxMps : 0;
+}
+
+/**
+ * 构造 A* 启发式。
+ *
+ * 距离口径用 `h = 球面距离`；时间口径必须显式给出速度上界——graph 模块的缺省
+ * 启发式是距离域，对秒权重会高估并破坏最优性。
+ */
+function aStarHeuristic(
+  graph: ReadonlyAdjacency,
+  target: number,
+  mode: TravelMode,
+  profile: WeightProfile,
+  traffic: TrafficConditions | undefined,
+): HeuristicFn {
+  if (profile.metric !== 'time') return createHaversineHeuristic(graph, target, 1);
+  return createHaversineHeuristic(graph, target, maxTimeMetricSpeedMps(mode, profile, traffic));
 }
 
 /** 首次构建压缩图时记录规模与耗时（命中缓存不打印，避免请求日志噪声）。 */
@@ -167,6 +259,8 @@ export async function registerRoutes(
         mode?: unknown;
         modes?: unknown;
         compressed?: unknown;
+        algorithm?: unknown;
+        trace?: unknown;
       };
 
       const fromPoint = parseLonLat(query.from);
@@ -174,6 +268,27 @@ export async function registerRoutes(
       if (fromPoint === null || toPoint === null) {
         return reply.code(400).send({
           error: { message: 'from / to 需为 "经度,纬度"，例如 from=114.305,30.593' },
+        });
+      }
+
+      // 作业四(issue #81/#82):A* 与搜索轨迹。校验放在模态/运行时检查之前,
+      // 保证非法组合即使没有多模态运行时也返回明确的 400。
+      const algorithm = parseAlgorithm(query.algorithm);
+      if (algorithm === null) {
+        return reply.code(400).send({ error: { message: 'algorithm 只接受 dijkstra / astar' } });
+      }
+      const traceRequested = parseTraceFlag(query.trace);
+      if (traceRequested === null) {
+        return reply.code(400).send({ error: { message: 'trace 只接受 1/0/true/false' } });
+      }
+      if (traceRequested && algorithm !== 'astar') {
+        return reply
+          .code(400)
+          .send({ error: { message: 'trace 需要与 algorithm=astar 同时使用' } });
+      }
+      if (algorithm === 'astar' && query.modes !== undefined) {
+        return reply.code(400).send({
+          error: { message: 'algorithm=astar 不能与 modes 同时使用:跨模态路径由独立求解器计算' },
         });
       }
 
@@ -192,6 +307,11 @@ export async function registerRoutes(
       const compressedRequested = parseCompressedFlag(query.compressed);
       if (compressedRequested === null) {
         return reply.code(400).send({ error: { message: 'compressed 只接受 1/0/true/false' } });
+      }
+      if (traceRequested && compressedRequested) {
+        return reply.code(400).send({
+          error: { message: 'trace 不能与 compressed 同时使用:压缩图边 id 为合成 id,轨迹不可解释' },
+        });
       }
       if (compressedRequested && query.modes !== undefined) {
         return reply
@@ -299,6 +419,7 @@ export async function registerRoutes(
       );
 
       let result: PathResult;
+      let trace: AStarTrace | undefined;
       let responseNodeIds: number[];
       let responseEdgeIds: number[];
       let compressionApplied = false;
@@ -316,17 +437,38 @@ export async function registerRoutes(
             cg.edge(fromEdgeId)!.originalEdgeIds.at(-1)!,
             cg.edge(toEdgeId)!.originalEdgeIds[0]!,
           );
-        result = dijkstraWithTurnRestrictions(
-          cg,
-          startId,
-          endId,
-          forbidden,
-          compressEdgeWeight(cg, weight) as EdgeWeightFn,
-        );
+        const compressedWeight = compressEdgeWeight(cg, weight) as EdgeWeightFn;
+        // trace 与 compressed 已在入口互斥:压缩边 id 无法对应回放图层。
+        result =
+          algorithm === 'astar'
+            ? astar(
+                cg,
+                startId,
+                endId,
+                forbidden,
+                compressedWeight,
+                aStarHeuristic(cg, endId, activeMode, profile, traffic),
+              )
+            : dijkstraWithTurnRestrictions(cg, startId, endId, forbidden, compressedWeight);
         const expanded = cg.expandPath(result.nodeIds, result.edgeIds);
         responseNodeIds = expanded.nodeIds;
         responseEdgeIds = expanded.edgeIds;
         compressionApplied = true;
+      } else if (algorithm === 'astar') {
+        // 端点落在被压缩节点上时透明回退原图,避免吸附到很远的保留节点导致路径失真。
+        const astarResult = astar(
+          activeGraph,
+          startId,
+          endId,
+          isTurnForbidden,
+          weight,
+          aStarHeuristic(activeGraph, endId, activeMode, profile, traffic),
+          traceRequested ? true : undefined,
+        );
+        result = astarResult;
+        trace = astarResult.trace;
+        responseNodeIds = result.nodeIds;
+        responseEdgeIds = result.edgeIds;
       } else {
         // 端点落在被压缩节点上时透明回退原图,避免吸附到很远的保留节点导致路径失真。
         result =
@@ -364,6 +506,17 @@ export async function registerRoutes(
       };
       if (compressedRequested) {
         body.compression = { applied: compressionApplied, turnVersion };
+      }
+      if (traceRequested && trace !== undefined) {
+        // graph 模块的类型以 `path` 命名最终路径,shared 契约冻结为 `finalPath`。
+        body.trace = {
+          steps: trace.steps,
+          frontiers: trace.frontiers,
+          finalPath: trace.path,
+          expandedEdges: trace.expandedEdges,
+          poppedEntries: trace.poppedEntries,
+          elapsedMs: trace.elapsedMs,
+        };
       }
       return body;
     });
