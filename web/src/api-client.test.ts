@@ -56,6 +56,21 @@ describe('fetchPath 的模态参数', () => {
     await fetchPath([114.3, 30.5], [114.31, 30.51], 'time', undefined, ['car', 'walk']);
     expect(urls[0]).toContain('modes=car,walk');
   });
+
+  it('算法与 A* 轨迹参数透传（作业四）', async () => {
+    const { urls } = stubFetch();
+    await fetchPath(
+      [114.3, 30.5],
+      [114.31, 30.51],
+      'distance',
+      undefined,
+      undefined,
+      undefined,
+      { algorithm: 'astar', trace: true },
+    );
+    expect(urls[0]).toContain('algorithm=astar');
+    expect(urls[0]).toContain('trace=1');
+  });
 });
 
 describe('buildPathQuery', () => {
@@ -109,6 +124,38 @@ describe('buildPathQuery', () => {
     const query = buildPathQuery([114.3, 30.5], [114.31, 30.51], 'time', 'car');
     expect(query).not.toContain('speedFactor');
     expect(query).not.toContain('speedKmh');
+  });
+
+  it('缺省不下发算法与轨迹参数（保持既有请求不变）', () => {
+    const query = buildPathQuery([114.3, 30.5], [114.31, 30.51]);
+    expect(query).not.toContain('algorithm=');
+    expect(query).not.toContain('trace=');
+  });
+
+  it('显式算法与轨迹参数按给定值下发', () => {
+    const astar = buildPathQuery(
+      [114.3, 30.5],
+      [114.31, 30.51],
+      'distance',
+      undefined,
+      undefined,
+      undefined,
+      { algorithm: 'astar', trace: true },
+    );
+    expect(astar).toContain('algorithm=astar');
+    expect(astar).toContain('trace=1');
+
+    const off = buildPathQuery(
+      [114.3, 30.5],
+      [114.31, 30.51],
+      'distance',
+      undefined,
+      undefined,
+      undefined,
+      { trace: false },
+    );
+    expect(off).toContain('trace=0');
+    expect(off).not.toContain('algorithm=');
   });
 });
 

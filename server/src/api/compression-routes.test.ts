@@ -434,4 +434,24 @@ describe('压缩与参数错误码', () => {
     const unavailable = await brokenApp.inject({ method: 'GET', url: '/api/compression' });
     expect(unavailable.statusCode).toBe(503);
   });
+
+  it('压缩图上的 A* 与压缩 Dijkstra 结果一致（作业四）', async () => {
+    const network = makeNetwork();
+    const app = await buildApp(network, makeRegistry(network));
+
+    const base = await app.inject({ method: 'GET', url: pathUrl({ compressed: true }) });
+    const astar = await app.inject({
+      method: 'GET',
+      url: pathUrl({ compressed: true, extra: 'algorithm=astar' }),
+    });
+    expect(base.statusCode).toBe(200);
+    expect(astar.statusCode).toBe(200);
+
+    const dijkstraBody = base.json<PathResponse>();
+    const astarBody = astar.json<PathResponse>();
+    expect(astarBody.nodeIds).toEqual(dijkstraBody.nodeIds);
+    expect(astarBody.edgeIds).toEqual(dijkstraBody.edgeIds);
+    expect(astarBody.distance).toBeCloseTo(dijkstraBody.distance, 6);
+    expect(astarBody.compression).toEqual(dijkstraBody.compression);
+  });
 });
