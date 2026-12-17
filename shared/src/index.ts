@@ -67,6 +67,63 @@ export interface PathResult {
 }
 
 /**
+ * A* 搜索轨迹的一步：一个被结算的 (node, inEdge) 状态（作业四，issue #81/#82）。
+ *
+ * `edgeId` 为本次结算的入边；`nodeId` 为该入边的末端节点，即当前所在节点。
+ */
+export interface SearchTraceStep {
+  /** 结算序号（从 1 起）。 */
+  step: number;
+  /** 本次结算的入边 id。 */
+  edgeId: number;
+  /** 当前节点 id（入边末端）。 */
+  nodeId: number;
+  /** g：起点到当前节点的已走代价。 */
+  g: number;
+  /** h：当前节点到终点的启发式下界。 */
+  h: number;
+  /** f = g + h。 */
+  f: number;
+}
+
+/** frontier 快照中的一个候选（f 最小的前 k 个之一）。 */
+export interface SearchTraceFrontierEntry {
+  edgeId: number;
+  f: number;
+}
+
+/** frontier 边界集合快照；按步采样并设数量上限，保证轨迹体积可控。 */
+export interface SearchTraceFrontierSnapshot {
+  /** 对应的结算序号。 */
+  step: number;
+  /** 采样时优先队列元素数（含惰性删除的过期条目）。 */
+  queueSize: number;
+  /** f 最小的前 `frontierSize` 个元素，按 f 升序。 */
+  top: SearchTraceFrontierEntry[];
+}
+
+/**
+ * A* 搜索轨迹（`GET /api/path?algorithm=astar&trace=1`）。
+ *
+ * 三态对应前端的回放动画：`steps` 为访问扩散顺序，`frontiers` 为边界集合，
+ * `finalPath` 为最终路径。所有字段对相同输入完全确定（仅 `elapsedMs` 非确定性）。
+ * 服务端内部类型为 graph 模块的 `AStarTrace`，其中 `path` 在本契约中命名为
+ * `finalPath`，由 API 层映射。
+ */
+export interface SearchTrace {
+  steps: SearchTraceStep[];
+  frontiers: SearchTraceFrontierSnapshot[];
+  /** 最终路径（与 `PathResult` 同口径）。 */
+  finalPath: PathResult;
+  /** 被结算（弹出且未过期）的有向边数。 */
+  expandedEdges: number;
+  /** 优先队列累计弹出条目数（含惰性删除的过期条目）。 */
+  poppedEntries: number;
+  /** 墙钟耗时（毫秒），唯一非确定性字段。 */
+  elapsedMs: number;
+}
+
+/**
  * GET /api/path 的响应体。
  *
  * 相比 `PathResult` 补充了两类前端必需的信息：
@@ -103,6 +160,11 @@ export interface PathResponse extends PathResult {
     /** 求解时使用的禁转表版本号。 */
     turnVersion: number;
   };
+  /**
+   * A* 搜索轨迹（作业四）：仅当请求同时带 `algorithm=astar` 与 `trace=1` 时提供。
+   * 缺省请求不改变响应形状。
+   */
+  trace?: SearchTrace;
 }
 
 /** 拓扑统计报告（graph 模块 computeTopologyStats 输出）。度均为有向度（入度 + 出度）。 */

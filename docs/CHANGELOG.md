@@ -12,6 +12,14 @@
 - 转换点颜色改为跟随主题，覆盖层降到业务面板下方；15 级以下显示小点，15 级以上图标随地图缩放放大并封顶 2.4 倍。
 - 增加公制比例尺，作为底部状态条子项排在“底图 · 当前主题”徽标右侧；移除易被遮挡的 MapLibre 缩放/指北控件。
 - 禁止掉头改为标记目标 Way 穿过路口的两侧道路臂，不绘制容易漂移的箭头。
+### Added(作业四 A 侧:A* 搜索回放接线,issue #81/#82)
+
+- `shared/src/index.ts` 冻结 `SearchTraceStep`、`SearchTraceFrontierEntry`、`SearchTraceFrontierSnapshot`、`SearchTrace`,并在 `PathResponse` 增加可选 `trace`(非破坏性);graph 模块的 `AStarTrace.path` 在 API 层映射为 `finalPath`。
+- `/api/path` 新增 `algorithm=dijkstra|astar`(缺省 dijkstra)与 `trace=1|0`(缺省关闭,仅 astar 可用);`trace` 与 `modes=`、`compressed=1` 互斥,`algorithm=astar` 与 `modes=` 互斥,非法值 400。A\* 复用既有权重、禁转谓词与压缩/原图分支;压缩图不带 trace 时按 `expandPath` 还原。
+- 时间口径启发式必须显式传入:无交通时用当前 profile 下最大有效速度;拥堵启用时按曲线/等级敏感度的最坏除数与事件乘子构造可采纳上界,避免 graph 模块缺省距离启发式对秒权重高估。
+- `web/src/api-client.ts` 的 `buildPathQuery` / `fetchPath` 新增可选 `PathRunOptions { algorithm, trace }`,缺省请求不变。
+- 测试:路由级 A\*/trace 一致性、time 口径可采纳性、400 组合、压缩图 A\* 一致;api-client 参数透传。全仓 56 文件 490 项通过(1 项基准跳过),三包 typecheck、ESLint、前端构建全绿。
+- 真实武汉实测:walk 16.0 km 路径 `algorithm=astar` 与 Dijkstra `distance=15991.748752` 完全一致;`trace=1` 返回 10,000 steps / 1,000 frontiers / 62,427 expanded;`metric=time&hour=8.5` 下 21,139.335578 也一致;非法组合均 400。
 
 ### Fixed(转向限制编辑器 · 道路方向箭头)
 

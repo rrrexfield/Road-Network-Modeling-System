@@ -136,6 +136,7 @@ data/derived/wuhan-roads.json (~30MB, 不入库)
 | GET | `/api/path?mode=car\|walk\|bike\|bus` | 同上,但走**该模态子图**并施加该模态的禁转(编辑器保存的禁转会立即改变路径);时间口径按该模态速度表换算;**不带 `mode` 时走基础图、不施加禁转**,与作业一行为一致 |
 | GET | `/api/path?modes=car,walk` | **跨模态路径**(issue #34):`modes` 是逗号分隔的**有序**模态序列(至少两个),服务端在模态子图之间按转换点换乘,返回 `segments` 分段明细(段间以 `TransferPoint.id` 相接);`transferPenaltySeconds` 单独给出换乘罚时(不计入 `distance`);与 `mode` 互斥,无可用换乘连接或不可达返回 404 |
 | GET | `/api/path?...&hour=&congestion=&events=&compressed=1` | 作业三参数:`hour=8.5` 启用拥堵时间槽(缺省不启用),`congestion=off` 只关拥堵、`events=off` 只关事件;`compressed=1` 在**压缩图**上求解(必须与单模态 `mode` 同用、与 `modes=` 互斥),结果按 `expandPath` 还原为原图节点/边,响应 `compression.applied` 标明是否实际使用压缩(端点被压缩时透明回退原图) |
+| GET | `/api/path?...&algorithm=astar&trace=1` | 作业四 A* 回放:`algorithm=astar` 用可采纳的 haversine 启发式求解(时间口径按当前权重与拥堵构造速度上界),缺省仍为 Dijkstra;`trace=1` 仅与 `algorithm=astar` 同用,且与 `modes=`、`compressed=1` 互斥,响应附 `trace`(`steps` 访问扩散、`frontiers` 边界集合、`finalPath` 最终路径与扩展统计) |
 | GET | `/api/compression?mode=car\|walk\|bike\|bus` | 压缩图统计(`CompressionReportResponse`):压缩前后节点/有向边、压缩比、保留节点数、构建耗时、禁转表版本;首次请求触发构建(约 5–9 s),之后按 `(mode, 禁转版本号)` 命中运行时缓存 |
 | GET | `/api/accessibility?origin=&budget=&mode=&hour=` | 等时圈可达性:预算(分钟,默认 15,上限 120)内可达节点/边/里程与分等级里程;按边统计、两端均可达才计入,时间权重与 `/api/path` 同源;`origin` 缺失 400、未知 404 |
 | GET | `/api/weights/traffic` | 拥堵曲线(默认 30 分钟槽 + 11 锚点)、等级敏感度与预置事件列表,供权重面板与时间轴动画对齐 |

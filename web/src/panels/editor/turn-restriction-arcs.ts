@@ -185,7 +185,10 @@ function quadraticPath(
  * TurnAction 没有入口边端点，单凭 angleDelta 无法稳定判断掉头应指向哪一侧；
  * 因此不画箭头，也不猜单侧，而是把目标道路在路口附近整体标红。
  */
-function uTurnRoadLine(targets: readonly ArmCandidate[], center: [number, number]): LocalPoint[] {
+function uTurnRoadLine(
+  targets: readonly ArmCandidate[],
+  center: [number, number],
+): LocalPoint[] {
   const points = targets.slice(0, 2).map((target) => localPoint(center, target.position));
   if (points.length === 0) return [];
   if (points.length === 1) return [{ x: 0, y: 0 }, points[0]!];

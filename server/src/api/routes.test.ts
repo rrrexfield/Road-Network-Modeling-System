@@ -129,3 +129,84 @@ describe('GET /api/path', () => {
     await app.close();
   });
 });
+
+describe('GET /api/path algorithm 与 trace（作业四）', () => {
+  const PATH = '/api/path?from=114.300,30.500&to=114.320,30.500';
+
+  it('algorithm=astar 与 Dijkstra 的最优代价一致', async () => {
+    const app = await buildApp();
+    const base = (await app.inject({ method: 'GET', url: PATH })).json<{ distance: number }>();
+    const res = await app.inject({ method: 'GET', url: `${PATH}&algorithm=astar` });
+    expect(res.statusCode).toBe(200);
+    const astar = res.json<{ distance: number; nodeIds: number[] }>();
+    expect(astar.distance).toBeCloseTo(base.distance, 6);
+    expect(astar.nodeIds).toEqual([1, 2, 3]);
+    await app.close();
+  });
+
+  it('algorithm=astar&trace=1 返回访问、边界与最终路径三态', async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `${PATH}&algorithm=astar&trace=1` });
+    expect(res.statusCode).toBe(200);
+    const body = res.json<{
+      distance: number;
+      nodeIds: number[];
+      edgeIds: number[];
+      trace: {
+        steps: { step: number; edgeId: number; nodeId: number; g: number; h: number; f: number }[];
+        frontiers: { step: number; queueSize: number; top: { edgeId: number; f: number }[] }[];
+        finalPath: { distance: number; nodeIds: number[]; edgeIds: number[] };
+        expandedEdges: number;
+        poppedEntries: number;
+        elapsedMs: number;
+      };
+    }>();
+    expect(body.trace.steps.length).toBeGreaterThan(0);
+    for (const step of body.trace.steps) {
+      expect(step.f).toBeCloseTo(step.g + step.h, 9);
+      expect(step.step).toBeGreaterThan(0);
+    }
+    expect(Array.isArray(body.trace.frontiers)).toBe(true);
+    expect(body.trace.finalPath.distance).toBeCloseTo(body.distance, 6);
+    expect(body.trace.finalPath.nodeIds).toEqual(body.nodeIds);
+    expect(body.trace.finalPath.edgeIds).toEqual(body.edgeIds);
+    expect(body.trace.expandedEdges).toBeGreaterThan(0);
+    expect(body.trace.poppedEntries).toBeGreaterThan(0);
+    expect(Number.isFinite(body.trace.elapsedMs)).toBe(true);
+    await app.close();
+  });
+
+  it('缺省请求不返回 trace', async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: PATH });
+    expect(res.statusCode).toBe(200);
+    expect(res.json<{ trace?: unknown }>().trace).toBeUndefined();
+    await app.close();
+  });
+
+  it('metric=time 的 A* 与 Dijkstra 时间代价一致（启发式可采纳）', async () => {
+    const app = await buildApp();
+    const url = `${PATH}&metric=time`;
+    const base = (await app.inject({ method: 'GET', url })).json<{ distance: number }>();
+    const res = await app.inject({ method: 'GET', url: `${url}&algorithm=astar` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json<{ distance: number }>().distance).toBeCloseTo(base.distance, 6);
+    await app.close();
+  });
+
+  it('非法 algorithm / trace 与互斥组合返回 400', async () => {
+    const app = await buildApp();
+    const urls = [
+      `${PATH}&algorithm=foo`,
+      `${PATH}&trace=1`,
+      `${PATH}&trace=yes`,
+      `${PATH}&algorithm=astar&modes=car,walk`,
+      `${PATH}&algorithm=astar&trace=1&compressed=1&mode=car`,
+    ];
+    for (const url of urls) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode, url).toBe(400);
+    }
+    await app.close();
+  });
+});
