@@ -1,5 +1,7 @@
 # GISAlgo · 路网建模与拓扑构建系统(G2 组)
 
+C作业四第一批（feature/osm-xml-core，待审）：io公开`importOsmXml`、`NetworkDocument`、`fromLoadedNetwork`/`toLoadedNetwork`，供A接上传流与现有运行时。实现状态和验证边界见[交接说明](docs/plans/c-sprint4-io.md)。
+
 2026-11-26 作业三集成完成：B 的 PR #72（度-2 压缩，main `ea24107`）与 D 的 PR #73（拥堵/事件时间槽权重 + 等时圈可达性，main `4f60a60`）已由 A 评审并合入；A 冻结 `shared/` 的 Sprint 3 契约，`/api/path` 新增 `compressed=1`（压缩/原图可切换）与 `hour/congestion/events` 交通参数，新增 `GET /api/compression?mode=`。验收清单与武汉实测见 [作业三验收清单](docs/作业三验收清单.md)。
 
 2026-11-20 作业三看板：PR #68（C 的作业三压缩输入接口 `CompressionWayIndex` / `collectCompressionProtectedNodes` / `PersistentTurnService.getCompressionState`）已由 A 评审并合入 main（`556c274`）；缺口单 #64(B 度-2 压缩) / #65(D 拥堵·事件·可达性) / #66(E 权重可视化) 已指派并附 A 的口径，A 侧跟踪单为 #69。分工与交付口径见 [作业三分工文档](docs/plans/a-sprint3-division.md)。
