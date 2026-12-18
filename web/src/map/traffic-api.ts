@@ -1,4 +1,5 @@
 import type { CongestionAnchor, TrafficEvent } from '@gisalgo/shared';
+import { fetchTrafficProfile as requestTrafficProfile } from '../api-client.js';
 import type { TrafficProfileResponse } from './traffic-model.js';
 
 function isCongestionProfile(value: unknown): value is TrafficProfileResponse['congestion'] {
@@ -43,12 +44,10 @@ function normalizeTrafficResponse(value: unknown): TrafficProfileResponse | null
   };
 }
 
-/** 读取 D 提供的拥堵时间槽与事件场景；失败时返回 null，由界面降级提示。 */
+/** 经统一 api-client 读取 D 的拥堵时间槽与事件场景；失败时返回 null，由界面降级提示。 */
 export async function fetchTrafficProfile(): Promise<TrafficProfileResponse | null> {
   try {
-    const response = await fetch('/api/weights/traffic');
-    if (!response.ok) return null;
-    return normalizeTrafficResponse(await response.json());
+    return normalizeTrafficResponse(await requestTrafficProfile());
   } catch {
     return null;
   }

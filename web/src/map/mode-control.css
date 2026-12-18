@@ -63,8 +63,7 @@
   opacity: 0.55;
 }
 
-.mode-control__status,
-.mode-control__note {
+.mode-control__status {
   margin: 7px 0 0;
   font-size: 10.5px;
   line-height: 1.45;
@@ -81,11 +80,6 @@
 
 .mode-control__status[data-state='pending'] {
   color: #e8c477;
-}
-
-.mode-control__note {
-  margin-top: 3px;
-  color: rgba(154, 164, 178, 0.68);
 }
 
 @media (max-width: 900px) {

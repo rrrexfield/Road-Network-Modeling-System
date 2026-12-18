@@ -5,6 +5,7 @@ import {
   fetchNearestIntersection,
   fetchNetworkByMode,
   fetchPath,
+  fetchTrafficProfile,
   fetchTransferPoints,
   retryWhenServerNotReady,
 } from './api-client.js';
@@ -70,6 +71,31 @@ describe('fetchPath 的模态参数', () => {
     );
     expect(urls[0]).toContain('algorithm=astar');
     expect(urls[0]).toContain('trace=1');
+  });
+
+  it('时段参数与算法选项可同时透传（issue #93）', async () => {
+    const { urls } = stubFetch();
+    await fetchPath(
+      [114.3, 30.5],
+      [114.31, 30.51],
+      'time',
+      'car',
+      undefined,
+      { hour: 8.5, congestion: false, events: false },
+      { algorithm: 'astar' },
+    );
+    expect(urls[0]).toContain('hour=8.5');
+    expect(urls[0]).toContain('congestion=off');
+    expect(urls[0]).toContain('events=off');
+    expect(urls[0]).toContain('algorithm=astar');
+  });
+
+  it('不传时段参数时请求形状不变', async () => {
+    const { urls } = stubFetch();
+    await fetchPath([114.3, 30.5], [114.31, 30.51], 'time', 'car');
+    expect(urls[0]).not.toContain('hour=');
+    expect(urls[0]).not.toContain('congestion=');
+    expect(urls[0]).not.toContain('events=');
   });
 });
 
@@ -156,6 +182,39 @@ describe('buildPathQuery', () => {
     );
     expect(off).toContain('trace=0');
     expect(off).not.toContain('algorithm=');
+  });
+
+  it('缺省不下发时段参数（issue #93）', () => {
+    const query = buildPathQuery([114.3, 30.5], [114.31, 30.51], 'time', 'car');
+    expect(query).not.toContain('hour=');
+    expect(query).not.toContain('congestion=');
+    expect(query).not.toContain('events=');
+  });
+
+  it('hour=0 也下发；congestion/events 仅在显式 false 时下发 off', () => {
+    const enabled = buildPathQuery(
+      [114.3, 30.5],
+      [114.31, 30.51],
+      'time',
+      'car',
+      undefined,
+      { hour: 0, congestion: true, events: true },
+    );
+    expect(enabled).toContain('hour=0');
+    expect(enabled).not.toContain('congestion=');
+    expect(enabled).not.toContain('events=');
+
+    const off = buildPathQuery(
+      [114.3, 30.5],
+      [114.31, 30.51],
+      'time',
+      'car',
+      undefined,
+      { hour: 18, congestion: false, events: false },
+    );
+    expect(off).toContain('hour=18');
+    expect(off).toContain('congestion=off');
+    expect(off).toContain('events=off');
   });
 });
 
@@ -245,5 +304,50 @@ describe('fetchNearestIntersection', () => {
         ),
     );
     await expect(fetchNearestIntersection(114.2977, 30.5953)).rejects.toThrow('派生数据不可用');
+  });
+});
+
+describe('fetchTrafficProfile', () => {
+  it('读取 /api/weights/traffic 并返回类型化响应', async () => {
+    const body = {
+      congestion: { slotMinutes: 30, curve: [[0, 1]] as [number, number][], highwaySensitivity: {} },
+      events: [],
+      notes: { composition: '有效速度 = 基础速度 ÷ 拥堵系数', determinism: '确定性模拟' },
+    };
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
+      urls.push(typeof input === 'string' ? input : input.toString());
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    await expect(fetchTrafficProfile()).resolves.toEqual(body);
+    expect(urls).toEqual(['/api/weights/traffic']);
+  });
+
+  it('服务端已应答的错误抛出 ApiHttpError 且不重试', async () => {
+    let attempts = 0;
+    vi.stubGlobal('fetch', () => {
+      attempts += 1;
+      return Promise.resolve(
+        new Response(JSON.stringify({ error: { message: '交通配置不可用' } }), { status: 503 }),
+      );
+    });
+    const error = await fetchTrafficProfile().catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(ApiHttpError);
+    expect((error as ApiHttpError).status).toBe(503);
+    expect((error as ApiHttpError).message).toBe('交通配置不可用');
+    expect(attempts).toBe(1);
+  });
+
+  it('错误体不可解析时退回兜底文案', async () => {
+    vi.stubGlobal(
+      'fetch',
+      () => Promise.resolve(new Response('service unavailable', { status: 503 })),
+    );
+    await expect(fetchTrafficProfile()).rejects.toThrow('获取交通配置失败');
   });
 });

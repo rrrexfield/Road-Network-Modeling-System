@@ -1,10 +1,12 @@
 import type {
+  CongestionProfile,
   HealthResponse,
   IntersectionTurns,
   NearestIntersectionResponse,
   PathResponse,
   RoadFeatureCollection,
   SetIntersectionTurnsResponse,
+  TrafficEvent,
   TransferPoint,
   TravelMode,
   WSMessage,
@@ -151,6 +153,12 @@ export interface PathWeightParams {
   speedFactor?: number;
   /** 等级 → 限速(km/h)覆盖表。 */
   speedOverridesKmh?: Record<string, number>;
+  /** 参考钟点(0–24);给出即启用时段模拟并下发 `hour`,缺省不下发。 */
+  hour?: number;
+  /** 是否启用拥堵;显式 `false` 下发 `congestion=off`,缺省/`true` 不下发。 */
+  congestion?: boolean;
+  /** 是否启用事件;显式 `false` 下发 `events=off`,缺省/`true` 不下发。 */
+  events?: boolean;
 }
 
 /** 路径求解算法与回放选项（作业四，issue #81/#82）。 */
@@ -194,6 +202,10 @@ export function buildPathQuery(
   if (overridePairs.length > 0) {
     query.set('speedKmh', overridePairs.map(([highway, speed]) => `${highway}:${speed}`).join(','));
   }
+  // 时段参数(作业三/四,issue #93):仅显式给出时下发,缺省请求形状不变。
+  if (profile?.hour !== undefined) query.set('hour', String(profile.hour));
+  if (profile?.congestion === false) query.set('congestion', 'off');
+  if (profile?.events === false) query.set('events', 'off');
   // 作业四(issue #81/#82):算法与轨迹参数只在显式给出时下发。
   if (run?.algorithm !== undefined) query.set('algorithm', run.algorithm);
   if (run?.trace !== undefined) query.set('trace', run.trace ? '1' : '0');
@@ -326,6 +338,36 @@ export async function fetchNearestIntersection(
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(await readErrorMessage(res, '查询附近路口失败'));
   return (await res.json()) as NearestIntersectionResponse;
+}
+
+/* ==================== 作业三/四：交通时段配置 ==================== */
+
+/**
+ * `GET /api/weights/traffic` 的响应（拥堵曲线、敏感度与预置事件场景）。
+ *
+ * 仅为前端读取类型，由 A 的 api-client 收编（issue #93）；`congestion` / `events`
+ * 复用 shared 已冻结的契约类型，不新增 shared/server 契约。
+ */
+export interface TrafficProfileResponse {
+  congestion: CongestionProfile;
+  events: TrafficEvent[];
+  notes?: { composition?: string; determinism?: string };
+}
+
+/**
+ * 读取服务端下发的拥堵时间槽配置与事件场景。
+ *
+ * 与 `fetchNetworkByMode` 同一错误口径：网络层失败先重试（冷启动竞态），服务端已应答的
+ * 错误抛 `ApiHttpError`（不重试），便于调用方区分降级与接口故障。
+ */
+export async function fetchTrafficProfile(): Promise<TrafficProfileResponse> {
+  return retryWhenServerNotReady(async () => {
+    const res = await fetch('/api/weights/traffic');
+    if (!res.ok) {
+      throw new ApiHttpError(res.status, await readErrorMessage(res, '获取交通配置失败'));
+    }
+    return (await res.json()) as TrafficProfileResponse;
+  });
 }
 
 /** 禁转快照恢复失配的明细。 */

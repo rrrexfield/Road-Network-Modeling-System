@@ -36,7 +36,10 @@ describe('交通时段接口消费', () => {
       vi.fn().mockResolvedValue({ ok: true, json: async () => ({ congestion: {} }) }),
     );
     expect(await fetchTrafficProfile()).toBeNull();
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response('error', { status: 503 })),
+    );
     expect(await fetchTrafficProfile()).toBeNull();
   });
 });

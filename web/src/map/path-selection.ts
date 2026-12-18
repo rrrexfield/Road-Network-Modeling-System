@@ -15,11 +15,11 @@
 import type { Layer } from '@deck.gl/core';
 import { PathLayer, ScatterplotLayer } from '@deck.gl/layers';
 import type { Map as MaplibreMap, MapMouseEvent } from 'maplibre-gl';
-import type { PathSegment, TravelMode } from '@gisalgo/shared';
+import type { PathSegment, SearchTrace, TravelMode } from '@gisalgo/shared';
+import { fetchPath } from '../api-client.js';
 import { travelModeLabel, type DisplayMode } from './mode-control-model.js';
 import { resolvePathMode } from './path-mode.js';
 import type { TrafficQueryOptions } from './traffic-model.js';
-import { fetchPathWithTraffic } from './traffic-path-request.js';
 import {
   addModeToSequence,
   buildCrossModalDrawData,
@@ -42,6 +42,11 @@ export interface PathSelectionHandle {
   clear(): void;
   /** 权重目标变化后重算当前路径。 */
   recompute(): void;
+  /**
+   * A* 回放面板接管最终路径时隐藏选路卡自己的静态路径，避免动画尚未结束时
+   * 完整路径就已经铺在地图上；关闭回放后恢复显示。
+   */
+  setReplayDisplayed(displayed: boolean): void;
   /** 供宿主合并进 deck.gl overlay 的图层。 */
   getLayers(): Layer[];
   dispose(): void;
@@ -67,6 +72,10 @@ export interface PathSelectionOptions {
    * 两者不重复提供同一入口，故这里只取权重参数、不取 metric。
    */
   getWeightParams?: () => { speedFactor?: number; speedOverridesKmh?: Record<string, number> };
+  /** A* 回放请求完成时回传采样轨迹；重算、清除或切换算法时回传 null。 */
+  onSearchTraceChange?: (
+    result: { trace: SearchTrace; coordinates: [number, number][] } | null,
+  ) => void;
   /** 读取时段模拟参数；启用后透传 hour/congestion/events 到 /api/path。 */
   getTrafficParams?: () => TrafficQueryOptions;
 }
@@ -87,6 +96,7 @@ const TRANSFER_STROKE: [number, number, number, number] = [242, 198, 109, 255];
 
 /** 可参与跨模态序列的交通模态（固定顺序，与模式控件一致）。 */
 const CROSS_MODAL_MODES: readonly TravelMode[] = ['car', 'walk', 'bike', 'bus'];
+type PathAlgorithm = 'dijkstra' | 'astar';
 
 interface Marker {
   position: LngLat;
@@ -112,8 +122,15 @@ function formatCost(value: number, metric: Metric): string {
 }
 
 export function createPathSelection(options: PathSelectionOptions): PathSelectionHandle {
-  const { map, onLayersChange, onActiveChange, getMode, getWeightParams, getTrafficParams } =
-    options;
+  const {
+    map,
+    onLayersChange,
+    onActiveChange,
+    getMode,
+    getWeightParams,
+    getTrafficParams,
+    onSearchTraceChange,
+  } = options;
 
   let active = false;
   let metric: Metric = 'time';
@@ -121,6 +138,8 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
   let end: LngLat | null = null;
   let pathDrawing: PathDrawing | null = null;
   let requestToken = 0;
+  let algorithm: PathAlgorithm = 'dijkstra';
+  let replayDisplayed = false;
 
   /** 跨模态开关：关闭时行为与单模态完全一致。 */
   let crossEnabled = false;
@@ -152,7 +171,7 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
 
   const title = document.createElement('h2');
   title.className = 'path-select__title';
-  title.textContent = 'Dijkstra最短路径';
+  title.textContent = '路径分析与 A* 回放';
 
   const head = document.createElement('div');
   head.className = 'path-select__head';
@@ -196,6 +215,43 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
     metricButtons.append(button);
   }
   metricGroup.append(metricLabel, metricButtons);
+
+  // ---------------- 求解演示：Dijkstra / A* 回放 ----------------
+  const algorithmGroup = document.createElement('div');
+  algorithmGroup.className = 'path-select__algorithm';
+  const algorithmLabel = document.createElement('span');
+  algorithmLabel.className = 'path-select__metric-label';
+  algorithmLabel.textContent = '求解演示';
+  const algorithmButtons = document.createElement('div');
+  algorithmButtons.className = 'path-select__metric-buttons';
+  const algorithmButtonMap = new Map<PathAlgorithm, HTMLButtonElement>();
+  for (const [value, label] of [
+    ['dijkstra', 'Dijkstra'],
+    ['astar', 'A* 回放'],
+  ] as [PathAlgorithm, string][]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'path-select__metric-button';
+    button.textContent = label;
+    button.addEventListener('click', () => {
+      if (!active || algorithm === value) return;
+      algorithm = value;
+      if (algorithm === 'astar') {
+        crossEnabled = false;
+        modeSequence = [];
+      }
+      syncAlgorithmControls();
+      syncCrossControls();
+      resetPath();
+      if (start !== null && end !== null) void requestRoute();
+    });
+    algorithmButtonMap.set(value, button);
+    algorithmButtons.append(button);
+  }
+  const algorithmHint = document.createElement('span');
+  algorithmHint.className = 'path-select__sequence-hint';
+  algorithmHint.hidden = true;
+  algorithmGroup.append(algorithmLabel, algorithmButtons, algorithmHint);
 
   // ---------------- 跨模态控制 ----------------
   const crossGroup = document.createElement('div');
@@ -259,7 +315,7 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
   status.textContent = '点击「起终点选路」开始';
 
   head.append(toggle, clearBtn);
-  root.append(title, head, metricGroup, crossGroup, sequenceGroup, status);
+  root.append(title, head, metricGroup, algorithmGroup, crossGroup, sequenceGroup, status);
   (options.container ?? document.getElementById('app') ?? document.body).append(root);
 
   function updateStatus(text: string, state?: 'ok' | 'error' | 'pending'): void {
@@ -279,6 +335,20 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
       button.setAttribute('aria-pressed', String(value === metric));
     }
     metricGroup.classList.toggle('is-disabled', !active);
+  }
+
+  /** 同步 Dijkstra / A* 演示算法控件；跨模态开启时 A* 禁用。 */
+  function syncAlgorithmControls(): void {
+    for (const [value, button] of algorithmButtonMap) {
+      const disabled = !active || (value === 'astar' && crossEnabled);
+      button.disabled = disabled;
+      button.classList.toggle('is-active', value === algorithm);
+      button.setAttribute('aria-pressed', String(value === algorithm));
+    }
+    algorithmGroup.classList.toggle('is-disabled', !active);
+    const showCrossHint = crossEnabled && algorithm === 'dijkstra';
+    algorithmHint.hidden = !showCrossHint;
+    algorithmHint.textContent = showCrossHint ? '跨模态仅使用 Dijkstra' : '';
   }
 
   /** 同步跨模态控件：开关状态、序列按钮选中态、当前序列（按顺序展示）。 */
@@ -337,12 +407,15 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
       ? `共 ${normalized.length} 段 · 换乘 ${normalized.length - 1} 处`
       : '至少选择 2 个模态';
     sequenceHint.classList.toggle('is-ok', enabled);
+    syncAlgorithmControls();
   }
 
   /** 清空已绘制的路径，并作废在途请求——避免残留上一条路径的 segments。 */
   function resetPath(): void {
     pathDrawing = null;
+    replayDisplayed = false;
     requestToken += 1;
+    onSearchTraceChange?.(null);
     emit();
   }
 
@@ -350,7 +423,9 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
     start = null;
     end = null;
     pathDrawing = null;
+    replayDisplayed = false;
     requestToken += 1; // 作废在途请求
+    onSearchTraceChange?.(null);
     clearBtn.disabled = true;
     updateStatus(active ? '点击地图设置起点' : '点击「起终点选路」开始');
     emit();
@@ -363,6 +438,7 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
     map.getCanvas().style.cursor = next ? 'crosshair' : '';
     onActiveChange?.(next);
     syncMetricControls();
+    syncAlgorithmControls();
     syncCrossControls();
     if (!next) {
       updateStatus('选点已暂停');
@@ -378,24 +454,42 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
     if (start === null || end === null) return;
     const token = ++requestToken;
     const requestedMetric = metric;
-    const requestedModes = currentModeSequence();
-    // 跨模态时模态序列已完全决定各段所属路网，故不再下发单模态的 mode。
-    const requestedMode = requestedModes === undefined ? currentTravelMode() : undefined;
-    updateStatus('正在计算路径…', 'pending');
+    const replayRequested = algorithm === 'astar';
+    const requestedModes = replayRequested ? undefined : currentModeSequence();
+    // 跨模态时模态序列已完全决定各段所属路网；A* 回放固定使用基础原图。
+    const requestedMode = replayRequested
+      ? undefined
+      : requestedModes === undefined
+        ? currentTravelMode()
+        : undefined;
+    const run = replayRequested ? { algorithm: 'astar' as const, trace: true } : undefined;
+    replayDisplayed = false;
+    onSearchTraceChange?.(null);
+    updateStatus(replayRequested ? '正在执行 A* 并采样轨迹…' : '正在计算路径…', 'pending');
 
-    const result = await fetchPathWithTraffic(
+    const traffic = getTrafficParams?.();
+    const trafficParams =
+      traffic?.hour === undefined
+        ? undefined
+        : {
+            hour: traffic.hour,
+            ...(traffic.congestionOff === true ? { congestion: false } : {}),
+            ...(traffic.eventsOff === true ? { events: false } : {}),
+          };
+    const result = await fetchPath(
       start,
       end,
       requestedMetric,
       requestedMode,
       requestedModes,
-      getWeightParams?.(),
-      getTrafficParams?.(),
+      { ...getWeightParams?.(), ...trafficParams },
+      run,
     );
     if (token !== requestToken) return; // 期间被清除或重算覆盖
 
     if (!result.ok) {
       pathDrawing = null;
+      onSearchTraceChange?.(null);
       updateStatus(
         result.reason === 'unreachable' ? '起点与终点之间不可达' : '路径接口不可用',
         'error',
@@ -417,8 +511,18 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
     }
 
     pathDrawing = { kind: 'single', coordinates: result.path.coordinates };
-    // 状态栏标注模态，便于确认当前路径是在哪套路网与禁转规则下算出的。
-    const modeText = requestedMode === undefined ? '' : `·${travelModeLabel(requestedMode)}`;
+    if (replayRequested && result.path.trace !== undefined) {
+      onSearchTraceChange?.({
+        trace: result.path.trace,
+        coordinates: result.path.coordinates,
+      });
+    }
+    const modeText =
+      algorithm === 'astar'
+        ? '·A*原图回放'
+        : requestedMode === undefined
+          ? ''
+          : `·${travelModeLabel(requestedMode)}`;
     updateStatus(
       `路径 ${formatCost(result.path.distance, requestedMetric)}（${requestedMetric === 'time' ? '最快' : '最短'}${modeText}）`,
       'ok',
@@ -434,11 +538,9 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
     if (start === null || end !== null) {
       start = point;
       end = null;
-      pathDrawing = null;
-      requestToken += 1;
       clearBtn.disabled = false;
       updateStatus('已设起点，再点一次设置终点');
-      emit();
+      resetPath();
       return;
     }
 
@@ -515,7 +617,11 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
           }),
         );
       }
-    } else if (pathDrawing?.kind === 'single' && pathDrawing.coordinates.length > 1) {
+    } else if (
+      !replayDisplayed &&
+      pathDrawing?.kind === 'single' &&
+      pathDrawing.coordinates.length > 1
+    ) {
       const pathCoordinates = pathDrawing.coordinates;
       // 两层：先白描边压住路网，再画金色主线，保证在深色底图上醒目
       layers.push(
@@ -551,6 +657,12 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
     if (start !== null && end !== null) void requestRoute();
   }
 
+  function setReplayDisplayed(displayed: boolean): void {
+    if (replayDisplayed === displayed) return;
+    replayDisplayed = displayed;
+    emit();
+  }
+
   function dispose(): void {
     map.off('click', onMapClick);
     root.remove();
@@ -560,6 +672,10 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
   clearBtn.addEventListener('click', () => clear());
   crossToggle.addEventListener('click', () => {
     if (!active) return;
+    if (!crossEnabled && algorithm === 'astar') {
+      algorithm = 'dijkstra';
+      syncAlgorithmControls();
+    }
     crossEnabled = !crossEnabled;
     // 关闭跨模态时清空序列，回到单模态；开启时给出常见组合作为起点。
     if (!crossEnabled) modeSequence = [];
@@ -570,6 +686,7 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
   });
   map.on('click', onMapClick);
   syncMetricControls();
+  syncAlgorithmControls();
   syncCrossControls();
 
   return {
@@ -578,6 +695,7 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
     isActive: () => active,
     clear,
     recompute,
+    setReplayDisplayed,
     getLayers,
     dispose,
   };

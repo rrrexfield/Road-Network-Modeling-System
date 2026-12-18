@@ -4,6 +4,29 @@
 
 ## [Unreleased]
 
+### Added(作业四 A 侧:api-client 收编时段参数与交通配置读取,issue #93)
+
+- `web/src/api-client.ts` 的 `PathWeightParams` 增加可选时段参数:`hour`(0–24,给出即下发 `hour`)、`congestion`(显式 `false` 下发 `congestion=off`)、`events`(显式 `false` 下发 `events=off`);`buildPathQuery` / `fetchPath` 自动透传,不传时段参数时请求形状与既有行为完全一致。`PathRunOptions`(PR #90)仍为末尾可选参数,互不干扰。
+- 新增 `fetchTrafficProfile(): Promise<TrafficProfileResponse>` 封装 `GET /api/weights/traffic`,复用 `retryWhenServerNotReady` 与 `ApiHttpError` 错误口径(网络失败重试、服务端已应答错误抛 `ApiHttpError` 并带服务端消息);`TrafficProfileResponse` 由前端本地定义并复用 shared 已冻结的 `CongestionProfile` / `TrafficEvent`,不新增 shared/server 契约。
+- `web/src/api-client.test.ts` 补充 7 项:查询串构造(缺省不下发、`hour=0`、仅显式 `false` 下发 `off`)、`fetchPath` 透传、`fetchTrafficProfile` 成功响应、`ApiHttpError` 不重试与错误体不可解析兜底。
+### Added(作业四 E 侧:大规模路网渲染 LOD 与性能采样,issue #85)
+
+- 新增 `web/src/map/road-lod.ts`：按 Way 端点建立共享端点索引，在共享端点处分链，仅压缩链内普通度-2 折点的 Douglas-Peucker LOD；`zoom ≥ 13.5` 全量、`11.5–13.5` 6m 容差、`< 11.5` 24m 容差；视口四周扩张 35% 缓冲后按 Way 包围盒裁剪，避免拖出视口边缘闪空。
+- `createRoadsLayerFromView` 消费裁剪后的 Way 子集与当前 LOD；颜色/权重切换只重建 Deck 图层与颜色解析器，不重复构建几何与 LOD。拾取对象携带原始 `RoadFeature`，属性面板仍可按 Way 正常展示。
+- 新增 `web/src/map/performance-monitor.ts`：基于 rAF 每秒发布真实 FPS、平均帧时间、p95/最大帧时间，并附带当前 LOD、源/可见 Way 数、源/渲染顶点数、索引构建耗时、视口查询耗时与最近路网加载耗时。通过 `getLatestPerformanceSnapshot()`、`subscribePerformanceSnapshots()` 与 `window` 的 `gisalgo:performance` 事件暴露给 D 的性能图表，不改 shared 契约。
+- 底部状态条保持单行，在 API / WS / 底图徽标后新增同款性能徽标，实时显示 FPS、平均帧时间、LOD、可见/总 Way 数、渲染/总顶点数与加载耗时（悬停可看 p95、最大帧时间、模型构建与视口查询耗时）；比例尺移出底栏，固定在交通模式模块右侧、性能指标条上方。
+- 主界面按交通模态切换构建一次 LOD 模型；`moveend` / `resize` 时更新视口子集；权重/着色切换复用模型；加载网络后同步 `networkLoadMs`。
+- 新增 10 项前端单测（缩放档位、度-2 共享端点保护、视口裁剪、拾取还原、帧统计、性能监测与订阅、底部性能徽标）；全仓 65 文件 521 项通过（1 项基准跳过），三包 typecheck、ESLint、前端生产构建全绿。
+- 真实武汉全量实测：69,382 条 Way / 742,502 个原始顶点，LOD 构建 296.7ms；三档顶点数为 full 742,502、medium 325,351、coarse 243,525。汽车模式 54,864 条 Way / 622,012 顶点，初始城市视角（zoom 11）视口查询 2.9ms，提交 183,178 个顶点（同视口全量为 570,765，减少约 67.9%）。浏览器实测路网加载、主题/着色切换、放大至全量 LOD 与道路拾取无控制台错误；FPS 数值由性能采样接口持续发布，待 D 图表接入后记录最终验收截图。
+
+### Added(作业四 E 侧:A* 搜索回放动画,issue #85)
+
+- 选路卡新增“求解演示：Dijkstra / A* 回放”切换。A* 模式以基础原图请求 `/api/path?algorithm=astar&trace=1`，不与跨模态或压缩混用；切回 Dijkstra、清除、重算或重新选点时清空旧轨迹，跨模态开启时自动禁用 A*。
+- 新增 `web/src/replay/`：将 `SearchTrace` 转为离散回放帧（无访问步时仍保留最终路径帧、frontier 沿用最近快照）；按 `/api/network` 原始 Way 顺序重建轨迹所需 `edgeId → 起止坐标`，只为实际引用的边建立对象，已在武汉 1,194,218 条基础有向边上逐项核对一致。
+- 回放三态图层：蓝色已访问扩散、浅色空心圆 frontier 边界、当前扩展边/节点高亮，末帧显示白描边金色最终路径；底部回放条支持播放/暂停、0.5×/1×/2×/4× 倍速与 0–1000 进度拖动，并显示 g/h/f、frontier 队列与快照步、总扩展数、耗时和采样口径。
+- 回放面板接管期间隐藏选路卡的静态整条路径，关闭回放后恢复；起终点标记压在回放图层上方。服务端轨迹上限（steps 与 frontiers 采样）在界面中如实标注为采样轨迹。
+- 删除 A* 求解演示的说明小字，以及交通模式条中“路径与统计暂按全量基础路网口径”的提示及其样式。
+- 新增 10 项前端单测（帧模型、边几何映射、面板交互、选路联动）；堆叠于 PR #79 后全仓 62 文件 511 项通过（1 项基准跳过），三包 typecheck、ESLint、前端生产构建全绿。真实武汉页面验证了 A* 选路、三态回放、暂停/倍速/拖动、关闭恢复静态路径与 Dijkstra/A* 切换。
 ### Added(作业三 E 侧:权重时段可视化闭环,issue #66)
 
 - 新增 `web/src/map/traffic-model.ts` / `traffic-api.ts`：消费 D 的 `GET /api/weights/traffic`，复用 30 分钟时间槽、曲线中点插值、等级敏感度与事件（closure/incident、activeHours）口径；删除拥堵 mock 数据，按拥堵/车速着色都改为真实时间槽换算。
