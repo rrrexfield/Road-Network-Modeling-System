@@ -14,6 +14,8 @@ import {
 export interface RoadLayerOptions {
   colorMode?: RoadColorMode;
   speedContext?: RoadColorSpeedContext;
+  /** 权重/时段变化键；变化时强制 deck.gl 重算 getColor 属性。 */
+  colorUpdateKey?: string;
 }
 
 /** 创建路网图层。widthUnits 为 meters，缩放时线宽随地图比例尺变化。 */
@@ -28,6 +30,9 @@ export function createRoadsLayer(
     getPath: (f) => f.geometry.coordinates,
     getColor,
     getWidth: (f) => highwayWidth(f.properties.highway),
+    updateTriggers: {
+      getColor: [options.colorMode ?? 'highway', options.colorUpdateKey ?? ''],
+    },
     widthUnits: 'meters',
     widthMinPixels: 1,
     capRounded: true,

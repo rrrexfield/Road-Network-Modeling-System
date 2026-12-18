@@ -16,9 +16,10 @@ import type { Layer } from '@deck.gl/core';
 import { PathLayer, ScatterplotLayer } from '@deck.gl/layers';
 import type { Map as MaplibreMap, MapMouseEvent } from 'maplibre-gl';
 import type { PathSegment, TravelMode } from '@gisalgo/shared';
-import { fetchPath } from '../api-client.js';
 import { travelModeLabel, type DisplayMode } from './mode-control-model.js';
 import { resolvePathMode } from './path-mode.js';
+import type { TrafficQueryOptions } from './traffic-model.js';
+import { fetchPathWithTraffic } from './traffic-path-request.js';
 import {
   addModeToSequence,
   buildCrossModalDrawData,
@@ -66,13 +67,20 @@ export interface PathSelectionOptions {
    * 两者不重复提供同一入口，故这里只取权重参数、不取 metric。
    */
   getWeightParams?: () => { speedFactor?: number; speedOverridesKmh?: Record<string, number> };
+  /** 读取时段模拟参数；启用后透传 hour/congestion/events 到 /api/path。 */
+  getTrafficParams?: () => TrafficQueryOptions;
 }
 
 const START_COLOR: [number, number, number, number] = [127, 214, 160, 255];
 const END_COLOR: [number, number, number, number] = [232, 136, 136, 255];
 const PATH_HALO: [number, number, number, number] = [255, 255, 255, 215];
 const PATH_COLOR: [number, number, number, number] = [242, 198, 109, 255];
-const MARKER_COLOR: [number, number, number, number] = [16, 20, 24, 255] as [number, number, number, number];
+const MARKER_COLOR: [number, number, number, number] = [16, 20, 24, 255] as [
+  number,
+  number,
+  number,
+  number,
+];
 /** 换乘点标记：深色填充 + 金色描边，与既有金色点缀基调一致。 */
 const TRANSFER_FILL: [number, number, number, number] = [16, 20, 24, 255];
 const TRANSFER_STROKE: [number, number, number, number] = [242, 198, 109, 255];
@@ -92,8 +100,7 @@ interface Marker {
  * 任一状态变化都整体替换或置空，不会出现新旧数据混画。
  */
 type PathDrawing =
-  | { kind: 'single'; coordinates: LngLat[] }
-  | { kind: 'cross'; segments: PathSegment[] };
+  { kind: 'single'; coordinates: LngLat[] } | { kind: 'cross'; segments: PathSegment[] };
 
 function formatCost(value: number, metric: Metric): string {
   if (metric === 'time') {
@@ -105,7 +112,8 @@ function formatCost(value: number, metric: Metric): string {
 }
 
 export function createPathSelection(options: PathSelectionOptions): PathSelectionHandle {
-  const { map, onLayersChange, onActiveChange, getMode, getWeightParams } = options;
+  const { map, onLayersChange, onActiveChange, getMode, getWeightParams, getTrafficParams } =
+    options;
 
   let active = false;
   let metric: Metric = 'time';
@@ -375,13 +383,14 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
     const requestedMode = requestedModes === undefined ? currentTravelMode() : undefined;
     updateStatus('正在计算路径…', 'pending');
 
-    const result = await fetchPath(
+    const result = await fetchPathWithTraffic(
       start,
       end,
       requestedMetric,
       requestedMode,
       requestedModes,
       getWeightParams?.(),
+      getTrafficParams?.(),
     );
     if (token !== requestToken) return; // 期间被清除或重算覆盖
 

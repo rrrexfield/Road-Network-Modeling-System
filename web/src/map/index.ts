@@ -8,6 +8,8 @@ export * from './mode-control-model';
 export * from './roads-layer';
 export * from './road-color-model';
 export * from './road-color-control';
+export * from './traffic-model';
+export * from './traffic-api';
 export * from './theme-model';
 export * from './theme-control';
 export * from './transfer-points-layer';

@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### Added(作业三 E 侧:权重时段可视化闭环,issue #66)
+
+- 新增 `web/src/map/traffic-model.ts` / `traffic-api.ts`：消费 D 的 `GET /api/weights/traffic`，复用 30 分钟时间槽、曲线中点插值、等级敏感度与事件（closure/incident、activeHours）口径；删除拥堵 mock 数据，按拥堵/车速着色都改为真实时间槽换算。
+- `road-color-control.ts` 在“按拥堵”模式增加 0–24h 时段回放：rAF 驱动、播放/暂停、0.5×/1×/2×/4× 倍速、进度条拖动，每 30 分钟槽更新路网颜色；权重面板的时段模拟状态会同步到该回放控件。
+- `road-color-model.ts` / `roads-layer.ts`：车速、拥堵着色随拥堵系数、事件和小时变化，`updateTriggers` 在权重/时段变化时强制重算颜色；关闭拥堵或事件时回到无交通基线。
+- `main.ts`：把权重面板的时段状态传给 `fetchStats`（hour/congestion/events），经 `traffic-path-request.ts` 透传到 `/api/path`；回放中只刷新颜色，暂停或拖动后重算统计与当前路径，切到拥堵模式时以当前时段做可视化预览。
+- 新增 11 项前端单测（时间槽/事件计算、接口消费、颜色模型、回放控件、路径参数透传）；全仓 62 文件 512 项通过（1 项基准跳过），三包 typecheck、ESLint、前端生产构建全绿。真实武汉页面验证早高峰红色、夜间 02:00 绿色，播放/暂停、倍速、拖动及权重面板 12:00 同步，无控制台错误。
+- 已知接口边界：A 的 `api-client.fetchPath` 尚未列出时段参数，当前由 E 的 `traffic-path-request.ts` 按已公开 `/api/path` 查询契约透传，待 A 收编到统一客户端。
+
 ### Added(作业三 · 权重着色、地图主题与转换点显示)
 
 - 路网支持按等级、按车速和按拥堵三种着色模式；车速使用当前权重配置和等级速度表，拥堵暂时使用明确标注的确定性模拟数据，控件提供同口径动态图例。

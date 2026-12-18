@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { RoadFeature } from '@gisalgo/shared';
+import type { CongestionProfile, RoadFeature } from '@gisalgo/shared';
 import {
   congestionColor,
   createRoadColorResolver,
   legendForRoadColorMode,
-  mockCongestionFactor,
   roadSecondsPerKm,
   speedColor,
 } from './road-color-model.js';
+import { congestionFactorAtHour, type RoadTrafficContext } from './traffic-model.js';
 
 function road(highway: string): RoadFeature {
   return {
@@ -41,7 +41,6 @@ describe('路网颜色模型', () => {
     expect(congestionColor(1)).toEqual([104, 150, 122, 148]);
     expect(congestionColor(1.3)).toEqual([210, 170, 92, 210]);
     expect(congestionColor(1.8)).toEqual([244, 76, 76, 250]);
-    expect(mockCongestionFactor('primary')).toBeGreaterThan(1.55);
   });
 
   it('模式 resolver 和公开图例使用同一分档', () => {
@@ -50,9 +49,80 @@ describe('路网颜色模型', () => {
     const speed = createRoadColorResolver('speed', context)(feature);
     const congestion = createRoadColorResolver('congestion', context)(feature);
     expect(speed).toEqual(speedColor(roadSecondsPerKm(feature, context)));
-    expect(congestion).toEqual(congestionColor(mockCongestionFactor('primary')));
+    expect(congestion).toEqual(congestionColor(1));
     expect(legendForRoadColorMode('speed')).toHaveLength(3);
     expect(legendForRoadColorMode('congestion')).toHaveLength(3);
     expect(legendForRoadColorMode('highway').length).toBeGreaterThanOrEqual(8);
+  });
+
+  it('拥堵与车速着色消费 D 的时间槽数据，并随小时变化', () => {
+    const feature = road('primary');
+    const profile: CongestionProfile = {
+      slotMinutes: 30,
+      curve: [
+        [0, 0.8],
+        [8, 1.8],
+        [20, 0.8],
+      ],
+      highwaySensitivity: { primary: 1 },
+    };
+    const trafficAt = (hourOfDay: number): RoadTrafficContext => ({
+      profile,
+      events: [],
+      hourOfDay,
+      congestionEnabled: true,
+      eventsEnabled: true,
+      enabled: true,
+    });
+    const peakContext = {
+      speedTable: { primary: 60 },
+      speedFactor: 1,
+      traffic: trafficAt(8.5),
+    };
+    const nightContext = { ...peakContext, traffic: trafficAt(2) };
+
+    expect(congestionFactorAtHour(profile, 8.5, 'primary')).toBeGreaterThan(1.55);
+    const peakFactor = congestionFactorAtHour(profile, 8.5, 'primary');
+    expect(createRoadColorResolver('congestion', peakContext)(feature)).toEqual(
+      congestionColor(peakFactor),
+    );
+    expect(createRoadColorResolver('congestion', nightContext)(feature)).not.toEqual(
+      createRoadColorResolver('congestion', peakContext)(feature),
+    );
+    expect(createRoadColorResolver('speed', peakContext)(feature)).toEqual(
+      speedColor(3600 / (60 / peakFactor)),
+    );
+  });
+
+  it('事件 closure/incident 影响拥堵与车速颜色', () => {
+    const feature = road('primary');
+    const profile: CongestionProfile = {
+      slotMinutes: 30,
+      curve: [[0, 1.8]],
+      highwaySensitivity: { primary: 1 },
+    };
+    const baseTraffic: RoadTrafficContext = {
+      profile,
+      events: [{ wayIds: [1], kind: 'closure' }],
+      hourOfDay: 8,
+      congestionEnabled: false,
+      eventsEnabled: true,
+      enabled: true,
+    };
+    expect(createRoadColorResolver('congestion', { traffic: baseTraffic })(feature)).toEqual([
+      244, 76, 76, 250,
+    ]);
+    expect(createRoadColorResolver('speed', { traffic: baseTraffic })(feature)).toEqual([
+      184, 116, 116, 162,
+    ]);
+
+    const incident: RoadTrafficContext = {
+      ...baseTraffic,
+      events: [{ wayIds: [1], kind: 'incident', speedFactor: 0.3 }],
+      congestionEnabled: true,
+    };
+    expect(createRoadColorResolver('congestion', { traffic: incident })(feature)).toEqual([
+      244, 76, 76, 250,
+    ]);
   });
 });

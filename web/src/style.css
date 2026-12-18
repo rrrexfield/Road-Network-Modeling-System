@@ -455,6 +455,17 @@ body {
   }
 }
 
+/* 拥堵回放控件更高，展开时给右侧分析面板让出底部空间。 */
+:root[data-road-color-mode='congestion'] #side-panels {
+  bottom: 284px;
+}
+
+@media (max-width: 900px) {
+  :root[data-road-color-mode='congestion'] #side-panels {
+    bottom: 300px;
+  }
+}
+
 .chip {
   display: inline-flex;
   align-items: center;
