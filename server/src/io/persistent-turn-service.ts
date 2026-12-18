@@ -16,6 +16,8 @@ export class PersistentTurnService {
   private readonly index: IntersectionTurnIndex;
   private readonly store: TurnRestrictionStore;
   private restrictionVersion = 0;
+  private hasPersistedSnapshot = false;
+  private readonly mode: TravelMode;
   readonly importReport: ReturnType<typeof importOsmRestrictions>;
   readonly restoreIssues: ReturnType<TurnRestrictionStore['restore']>['issues'];
 
@@ -28,6 +30,7 @@ export class PersistentTurnService {
       relations?: readonly OsmRelation[];
     },
   ) {
+    this.mode = options.mode ?? 'car';
     this.index = new IntersectionTurnIndex(topology.nodes, topology.edges);
     this.store = new TurnRestrictionStore(options.databasePath, options.dataset);
     this.importReport = importOsmRestrictions(
@@ -36,6 +39,7 @@ export class PersistentTurnService {
       options.mode ?? 'car',
     );
     const persisted = this.store.hasSnapshot();
+    this.hasPersistedSnapshot = persisted;
     const restored = persisted
       ? this.store.restore(topology)
       : { pairs: this.importReport.restrictions, issues: [] };
@@ -52,6 +56,16 @@ export class PersistentTurnService {
 
   getTurns(nodeId: number) {
     return this.index.getTurns(nodeId);
+  }
+
+  /** 当前有效规则的稳定快照；恢复失配时拒绝导出不完整规则。无数据库读取。 */
+  getStableSnapshot() {
+    if (this.restoreIssues.length) throw new Error('恢复存在失配，无法导出完整禁转快照');
+    return {
+      mode: this.mode,
+      saved: this.hasPersistedSnapshot,
+      records: TurnRestrictionStore.encode(this.topology, this.index.restrictions.snapshot()),
+    };
   }
   isForbidden(via: number, from: number, to: number): boolean {
     return this.index.restrictions.isForbidden(via, from, to);
@@ -89,6 +103,7 @@ export class PersistentTurnService {
     this.store.save(this.topology, next);
     const restrictionCount = this.index.restrictions.replace(nodeId, { forbidden });
     this.restrictionVersion++;
+    this.hasPersistedSnapshot = true;
     return { ok: true, restrictionCount };
   }
 }

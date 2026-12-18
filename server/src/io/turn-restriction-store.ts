@@ -6,15 +6,22 @@ interface Network {
   nodes: ReadonlyMap<number, readonly [number, number]>;
   edges: readonly RoadEdge[];
 }
-interface StoredTurn {
+export interface StableTurnRecord {
   viaNode: number;
   from: { wayId: number; from: number; to: number };
   to: { wayId: number; from: number; to: number };
   positions: number[][];
 }
+export interface TurnRestoreResult {
+  pairs: Pair[];
+  issues: {
+    ordinal: number;
+    reason: 'missing-segment' | 'ambiguous-segment' | 'geometry-changed';
+  }[];
+}
 
-const key = (edge: StoredTurn['from']): string => `${edge.wayId}:${edge.from}:${edge.to}`;
-const stableEdge = (edge: RoadEdge): StoredTurn['from'] => ({
+const key = (edge: StableTurnRecord['from']): string => `${edge.wayId}:${edge.from}:${edge.to}`;
+const stableEdge = (edge: RoadEdge): StableTurnRecord['from'] => ({
   wayId: edge.wayId,
   from: edge.from,
   to: edge.to,
@@ -48,17 +55,17 @@ export class TurnRestrictionStore {
   }
 
   /**
-   * 校验完整集合后，以事务整体替换该数据集快照；空数组表示清空。
-   * 保存 wayId、有向段端点和三处原始坐标，既不丢失 ambiguous 禁转，也不保存易变 edgeId。
+   * 将当前边对编码为稳定记录，不访问数据库。
+   * 保存 wayId、有向段端点和三处原始坐标，不保存易变 edgeId。
    */
-  save(network: Network, pairs: readonly Pair[]): void {
+  static encode(network: Network, pairs: readonly Pair[]): StableTurnRecord[] {
     const edges = new Map<number, RoadEdge>();
     for (const edge of network.edges) {
       if (edges.has(edge.id)) throw new Error(`重复边 ID: ${edge.id}`);
       edges.set(edge.id, edge);
     }
     const seen = new Set<string>();
-    const records: StoredTurn[] = [];
+    const records: StableTurnRecord[] = [];
     for (const pair of pairs) {
       const from = edges.get(pair.fromEdge);
       const to = edges.get(pair.toEdge);
@@ -83,13 +90,19 @@ export class TurnRestrictionStore {
         to: stableEdge(to),
         positions,
       };
-      this.validate(record);
+      TurnRestrictionStore.validateRecord(record);
       const identity = `${key(record.from)}>${key(record.to)}`;
       if (!seen.has(identity)) {
         records.push(record);
         seen.add(identity);
       }
     }
+    return records;
+  }
+
+  /** 校验完整集合后，以事务整体替换该数据集快照；空数组表示清空。 */
+  save(network: Network, pairs: readonly Pair[]): void {
+    const records = TurnRestrictionStore.encode(network, pairs);
     const db = this.open();
     try {
       db.exec('BEGIN IMMEDIATE');
@@ -125,13 +138,27 @@ export class TurnRestrictionStore {
    * 坐标严格比较，不做模糊吸附；数据更新导致的歧义必须人工处理。
    * 复杂度 O(当前边数 + 存储规则数)。ordinal 是文件内记录序号，不是 edgeId。
    */
-  restore(network: Network): {
-    pairs: Pair[];
-    issues: {
-      ordinal: number;
-      reason: 'missing-segment' | 'ambiguous-segment' | 'geometry-changed';
-    }[];
-  } {
+  restore(network: Network): TurnRestoreResult {
+    const db = this.open();
+    try {
+      const rows = db
+        .prepare('SELECT ordinal, payload FROM turn_snapshots WHERE dataset = ? ORDER BY ordinal')
+        .all(this.dataset);
+      const records = rows.map((row) => {
+        const record: unknown = JSON.parse(String(row.payload));
+        TurnRestrictionStore.validateRecord(record);
+        return record;
+      });
+      const result = TurnRestrictionStore.match(network, records);
+      for (const issue of result.issues) issue.ordinal = Number(rows[issue.ordinal]!.ordinal);
+      return result;
+    } finally {
+      db.close();
+    }
+  }
+
+  /** 与SQLite恢复共用的纯匹配；ordinal为传入记录下标，不访问数据库。 */
+  static match(network: Network, records: readonly StableTurnRecord[]): TurnRestoreResult {
     const index = new Map<string, RoadEdge[]>();
     const edgeIds = new Set<number>();
     for (const edge of network.edges) {
@@ -142,50 +169,40 @@ export class TurnRestrictionStore {
       list.push(edge);
       index.set(id, list);
     }
-    const db = this.open();
     const pairs: Pair[] = [];
-    const issues: ReturnType<TurnRestrictionStore['restore']>['issues'] = [];
-    try {
-      const rows = db
-        .prepare('SELECT ordinal, payload FROM turn_snapshots WHERE dataset = ? ORDER BY ordinal')
-        .all(this.dataset);
-      for (const row of rows) {
-        const record: unknown = JSON.parse(String(row.payload));
-        this.validate(record);
-        const from = index.get(key(record.from)) ?? [];
-        const to = index.get(key(record.to)) ?? [];
-        const ordinal = Number(row.ordinal);
-        if (!from.length || !to.length) {
-          issues.push({ ordinal, reason: 'missing-segment' });
-          continue;
-        }
-        if (from.length !== 1 || to.length !== 1) {
-          issues.push({ ordinal, reason: 'ambiguous-segment' });
-          continue;
-        }
-        const positions = [record.from.from, record.viaNode, record.to.to].map((id) =>
-          network.nodes.get(id),
-        );
-        if (
-          positions.some(
-            (p, i) => !p || p[0] !== record.positions[i]![0] || p[1] !== record.positions[i]![1],
-          )
-        ) {
-          issues.push({ ordinal, reason: 'geometry-changed' });
-          continue;
-        }
-        pairs.push({ viaNode: record.viaNode, fromEdge: from[0]!.id, toEdge: to[0]!.id });
+    const issues: TurnRestoreResult['issues'] = [];
+    for (const [ordinal, record] of records.entries()) {
+      TurnRestrictionStore.validateRecord(record);
+      const from = index.get(key(record.from)) ?? [];
+      const to = index.get(key(record.to)) ?? [];
+      if (!from.length || !to.length) {
+        issues.push({ ordinal, reason: 'missing-segment' });
+        continue;
       }
-      return { pairs, issues };
-    } finally {
-      db.close();
+      if (from.length !== 1 || to.length !== 1) {
+        issues.push({ ordinal, reason: 'ambiguous-segment' });
+        continue;
+      }
+      const positions = [record.from.from, record.viaNode, record.to.to].map((id) =>
+        network.nodes.get(id),
+      );
+      if (
+        positions.some(
+          (p, i) => !p || p[0] !== record.positions[i]![0] || p[1] !== record.positions[i]![1],
+        )
+      ) {
+        issues.push({ ordinal, reason: 'geometry-changed' });
+        continue;
+      }
+      pairs.push({ viaNode: record.viaNode, fromEdge: from[0]!.id, toEdge: to[0]!.id });
     }
+    return { pairs, issues };
   }
 
-  private validate(value: unknown): asserts value is StoredTurn {
+  static validateRecord(value: unknown): asserts value is StableTurnRecord {
     if (!value || typeof value !== 'object') throw new Error('非法禁转快照');
-    const r = value as StoredTurn;
-    const edgeValid = (e: StoredTurn['from']): boolean =>
+    const r = value as StableTurnRecord;
+    const edgeValid = (e: StableTurnRecord['from']): boolean =>
       !!e && [e.wayId, e.from, e.to].every(Number.isSafeInteger);
     if (
       !Number.isSafeInteger(r.viaNode) ||
