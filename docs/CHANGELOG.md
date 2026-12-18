@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Added(作业四 A 侧:api-client 收编时段参数与交通配置读取,issue #93)
+
+- `web/src/api-client.ts` 的 `PathWeightParams` 增加可选时段参数:`hour`(0–24,给出即下发 `hour`)、`congestion`(显式 `false` 下发 `congestion=off`)、`events`(显式 `false` 下发 `events=off`);`buildPathQuery` / `fetchPath` 自动透传,不传时段参数时请求形状与既有行为完全一致。`PathRunOptions`(PR #90)仍为末尾可选参数,互不干扰。
+- 新增 `fetchTrafficProfile(): Promise<TrafficProfileResponse>` 封装 `GET /api/weights/traffic`,复用 `retryWhenServerNotReady` 与 `ApiHttpError` 错误口径(网络失败重试、服务端已应答错误抛 `ApiHttpError` 并带服务端消息);`TrafficProfileResponse` 由前端本地定义并复用 shared 已冻结的 `CongestionProfile` / `TrafficEvent`,不新增 shared/server 契约。
+- `web/src/api-client.test.ts` 补充 7 项:查询串构造(缺省不下发、`hour=0`、仅显式 `false` 下发 `off`)、`fetchPath` 透传、`fetchTrafficProfile` 成功响应、`ApiHttpError` 不重试与错误体不可解析兜底。
+
 ### Added(作业三 · 权重着色、地图主题与转换点显示)
 
 - 路网支持按等级、按车速和按拥堵三种着色模式；车速使用当前权重配置和等级速度表，拥堵暂时使用明确标注的确定性模拟数据，控件提供同口径动态图例。

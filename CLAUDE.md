@@ -96,6 +96,9 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## 三、多人协作同步区(随项目增量更新)
 
+**最后更新:2026-12-18(作业四 A 侧:api-client 收编时段参数与交通配置读取,issue #93)**
+
+2026-12-18 A 交付(issue #93,E → A)。`web/src/api-client.ts`:`PathWeightParams` 增加可选 `hour`(0–24,给出即下发)、`congestion`(显式 `false` → `congestion=off`)、`events`(显式 `false` → `events=off`),`buildPathQuery`/`fetchPath` 直接透传,缺省请求形状不变;新增 `TrafficProfileResponse`(本地前端类型,复用 shared 冻结的 `CongestionProfile`/`TrafficEvent`,未改 shared/server)与 `fetchTrafficProfile()`(GET `/api/weights/traffic`,`retryWhenServerNotReady` + `ApiHttpError`);`api-client.test.ts` 补 7 项。分支 `feature/a-traffic-api-client` 已提交 PR。E 的 #92 待收编后删除 `web/src/map/traffic-path-request.ts` 的临时拼接并改用 `fetchTrafficProfile`。**PR/issue 状态**:#79/#88/#89 已合入 main;#93 待合入;#90/#91/#92 待改 base 到 main 并 rebase(合并顺序 #79 → #90 → #91 → #92)。
 **C作业四重建进展：2026-12-17（feature/custom-network-format，本地）**
 
 io公开rebuildNetworkTopology/RebuiltNetwork/RebuiltModeTurns/TurnRestoreResult；默认仅base，显式modes重新方向/道路/节点过滤，loaded失效旧meta/geojson。turns按模式返回新图pairs与issues（ordinal为输入快照下标；missing-segment/ambiguous-segment/geometry-changed），复用TurnRestrictionStore.match，SQLite也走同一匹配逻辑。saved=true空规则不回退OSM，saved=false从新关系导入。不安装运行时或自动写盘，A先检查诊断再按409保护/发布。详见docs/network-rebuild.md；本地已完成重建，历史段落的待完成状态以本段为准。
