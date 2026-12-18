@@ -36,7 +36,6 @@ export function createModeControl(options: ModeControlOptions): ModeControlHandl
     'mode-control__status',
     `${travelModeLabel(options.initialMode)}路网准备中…`,
   );
-  const note = element('p', 'mode-control__note', '路径与统计暂按全量基础路网口径');
 
   const buttonMap = new Map<DisplayMode, HTMLButtonElement>();
   for (const option of TRAVEL_MODE_OPTIONS) {
@@ -51,7 +50,7 @@ export function createModeControl(options: ModeControlOptions): ModeControlHandl
     buttons.append(button);
   }
 
-  root.append(title, buttons, status, note);
+  root.append(title, buttons, status);
 
   function setMode(mode: DisplayMode | null): void {
     for (const [value, button] of buttonMap) {

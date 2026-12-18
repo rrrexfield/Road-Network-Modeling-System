@@ -9,6 +9,14 @@
 - `web/src/api-client.ts` 的 `PathWeightParams` 增加可选时段参数:`hour`(0–24,给出即下发 `hour`)、`congestion`(显式 `false` 下发 `congestion=off`)、`events`(显式 `false` 下发 `events=off`);`buildPathQuery` / `fetchPath` 自动透传,不传时段参数时请求形状与既有行为完全一致。`PathRunOptions`(PR #90)仍为末尾可选参数,互不干扰。
 - 新增 `fetchTrafficProfile(): Promise<TrafficProfileResponse>` 封装 `GET /api/weights/traffic`,复用 `retryWhenServerNotReady` 与 `ApiHttpError` 错误口径(网络失败重试、服务端已应答错误抛 `ApiHttpError` 并带服务端消息);`TrafficProfileResponse` 由前端本地定义并复用 shared 已冻结的 `CongestionProfile` / `TrafficEvent`,不新增 shared/server 契约。
 - `web/src/api-client.test.ts` 补充 7 项:查询串构造(缺省不下发、`hour=0`、仅显式 `false` 下发 `off`)、`fetchPath` 透传、`fetchTrafficProfile` 成功响应、`ApiHttpError` 不重试与错误体不可解析兜底。
+### Added(作业四 E 侧:A* 搜索回放动画,issue #85)
+
+- 选路卡新增“求解演示：Dijkstra / A* 回放”切换。A* 模式以基础原图请求 `/api/path?algorithm=astar&trace=1`，不与跨模态或压缩混用；切回 Dijkstra、清除、重算或重新选点时清空旧轨迹，跨模态开启时自动禁用 A*。
+- 新增 `web/src/replay/`：将 `SearchTrace` 转为离散回放帧（无访问步时仍保留最终路径帧、frontier 沿用最近快照）；按 `/api/network` 原始 Way 顺序重建轨迹所需 `edgeId → 起止坐标`，只为实际引用的边建立对象，已在武汉 1,194,218 条基础有向边上逐项核对一致。
+- 回放三态图层：蓝色已访问扩散、浅色空心圆 frontier 边界、当前扩展边/节点高亮，末帧显示白描边金色最终路径；底部回放条支持播放/暂停、0.5×/1×/2×/4× 倍速与 0–1000 进度拖动，并显示 g/h/f、frontier 队列与快照步、总扩展数、耗时和采样口径。
+- 回放面板接管期间隐藏选路卡的静态整条路径，关闭回放后恢复；起终点标记压在回放图层上方。服务端轨迹上限（steps 与 frontiers 采样）在界面中如实标注为采样轨迹。
+- 删除 A* 求解演示的说明小字，以及交通模式条中“路径与统计暂按全量基础路网口径”的提示及其样式。
+- 新增 10 项前端单测（帧模型、边几何映射、面板交互、选路联动）；堆叠于 PR #79 后全仓 62 文件 511 项通过（1 项基准跳过），三包 typecheck、ESLint、前端生产构建全绿。真实武汉页面验证了 A* 选路、三态回放、暂停/倍速/拖动、关闭恢复静态路径与 Dijkstra/A* 切换。
 
 ### Added(作业三 · 权重着色、地图主题与转换点显示)
 
