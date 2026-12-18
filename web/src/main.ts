@@ -6,6 +6,7 @@ import type { PathLayer } from '@deck.gl/layers';
 import type { Layer } from '@deck.gl/core';
 import type {
   NetworkStats,
+  NetworkGenerationInfo,
   RoadFeature,
   RoadFeatureCollection,
   SearchTrace,
@@ -16,6 +17,7 @@ import type {
 import {
   connectWebSocket,
   fetchHealth,
+  fetchNearestIntersection,
   fetchNetwork,
   fetchNetworkByMode,
   fetchTransferPoints,
@@ -70,8 +72,12 @@ import {
 import { createPropertyPanel } from './panels/property/index.js';
 import { createWeightPanel, type WeightPanelHandle } from './panels/weight/index.js';
 import {
+  createNetworkEditor,
+  createNetworkSelectionLayers,
   createTurnEditor,
   createTurnRestrictionLayers,
+  type NetworkEditorHandle,
+  type NetworkSelection,
   type TurnEditorHandle,
 } from './panels/editor/index.js';
 import {
@@ -382,10 +388,38 @@ async function main(): Promise<void> {
   let transferPoints: TransferPoint[] = [];
   let transferPointLayers: Layer[] = [];
   let restrictionLayers: Layer[] = [];
+  let editorHighlightLayers: Layer[] = [];
   const currentRoadNames = new Map<number, string>();
   const currentRoadGeometries = new Map<number, RoadFeature['geometry']['coordinates']>();
   let turnEditor: TurnEditorHandle | null = null;
+  let networkEditor: NetworkEditorHandle | null = null;
   let modeRequestToken = 0;
+  let lastNetworkGeneration = 0;
+  let wayNodesPromise: Promise<ReadonlyMap<number, number[]>> | null = null;
+
+  const loadWayNodesIndex = (): Promise<ReadonlyMap<number, number[]>> => {
+    if (wayNodesPromise === null) {
+      wayNodesPromise = fetch('/api/export?format=gisalgo-custom')
+        .then(async (response) => {
+          if (!response.ok) throw new Error('读取道路节点序列失败');
+          const data = (await response.json()) as {
+            ways?: Array<{ id?: unknown; nds?: unknown }>;
+          };
+          const index = new Map<number, number[]>();
+          for (const way of data.ways ?? []) {
+            if (typeof way.id !== 'number' || !Array.isArray(way.nds)) continue;
+            const nds = way.nds.filter((id): id is number => typeof id === 'number');
+            if (nds.length >= 2) index.set(way.id, nds);
+          }
+          return index;
+        })
+        .catch((error: unknown) => {
+          wayNodesPromise = null;
+          throw error;
+        });
+    }
+    return wayNodesPromise;
+  };
 
   /** 把路网图层与选路图层合成一次，统一交给 deck.gl。 */
   const refreshLayers = (): void => {
@@ -393,6 +427,7 @@ async function main(): Promise<void> {
     if (roadsLayer !== null) layers.push(roadsLayer);
     layers.push(...transferPointLayers);
     layers.push(...restrictionLayers);
+    layers.push(...editorHighlightLayers);
     if (searchReplay !== null) layers.push(...searchReplay.getLayers());
     // 起终点标记压在回放图层之上；A* 回放时选路卡的静态整条路径会自动隐藏。
     if (pathSelection !== null) layers.push(...pathSelection.getLayers());
@@ -411,6 +446,18 @@ async function main(): Promise<void> {
       map.getCanvas().style.cursor = info.object && !dragging ? 'pointer' : '';
     },
     onClick: (info) => {
+      const pickMode = networkEditor?.getPickMode() ?? null;
+      if (pickMode === 'node') {
+        if (info.coordinate && info.coordinate.length >= 2) {
+          void networkEditor?.captureMapCoordinate(info.coordinate[0]!, info.coordinate[1]!);
+        }
+        return true;
+      }
+      if (pickMode === 'way') {
+        const picked = unwrapRoadFeature(info.object);
+        if (picked !== null) void networkEditor?.captureRoad(picked);
+        return true;
+      }
       if (pathSelection?.isActive() === true) return true; // 选点模式下不弹道路属性
       const feature = unwrapRoadFeature(info.object);
       if (feature !== null && info.coordinate) {
@@ -522,6 +569,9 @@ async function main(): Promise<void> {
   const leftStack = document.createElement('div');
   leftStack.className = 'left-stack';
   (document.getElementById('app') ?? document.body).append(leftStack);
+  const networkActions = document.createElement('div');
+  networkActions.className = 'left-stack__actions';
+  leftStack.append(networkActions);
   (document.getElementById('app') ?? document.body).append(roadColorControl.element);
 
   let replayRequestToken = 0;
@@ -612,8 +662,37 @@ async function main(): Promise<void> {
       pathSelection?.recompute();
     },
   });
-  // 转向编辑器进入左栏堆叠容器,与选路卡上下排布而非各自定位。
-  leftStack.append(turnEditor.element);
+  networkEditor = createNetworkEditor({
+    onNetworkChanged: (info) => refreshNetworkFromGeneration(info),
+    actionsContainer: networkActions,
+    onSelectionChange: (selection: NetworkSelection | null) => {
+      editorHighlightLayers = createNetworkSelectionLayers(selection);
+      refreshLayers();
+    },
+    onPickModeChange: (mode) => {
+      if (mode !== null) {
+        pathSelection?.setActive(false);
+        hideProperty();
+        map.getCanvas().style.cursor = 'crosshair';
+      } else if (pathSelection?.isActive() !== true) {
+        map.getCanvas().style.cursor = '';
+      }
+    },
+    resolveNodeAt: async (lon, lat) => {
+      if (currentMode === null || currentMode === 'all') return null;
+      const found = await fetchNearestIntersection(lon, lat, currentMode);
+      return found === null ? null : { nodeId: found.nodeId, position: found.position };
+    },
+    resolveWayNodes: async (wayId) => {
+      try {
+        return (await loadWayNodesIndex()).get(wayId) ?? null;
+      } catch {
+        return null;
+      }
+    },
+  });
+  // 路网编辑器与转向编辑器进入左栏堆叠容器,彼此上下排布。
+  leftStack.append(networkEditor.element, turnEditor.element);
 
   const refreshTransferPoints = (): void => {
     // 城市级缩放只画小点;放大到路口级后改用 Font Awesome 图标(DOM 覆盖层)。
@@ -724,6 +803,27 @@ async function main(): Promise<void> {
     }
   }
 
+  /** 编辑/导入后的统一刷新：按 generation 去重，重建路网、转换点、LOD、统计与路径。 */
+  function refreshNetworkFromGeneration(info: NetworkGenerationInfo): void {
+    networkEditor?.setNetworkInfo(info);
+    if (info.generation <= lastNetworkGeneration) return;
+    lastNetworkGeneration = info.generation;
+    wayNodesPromise = null;
+    editorHighlightLayers = [];
+    hideProperty();
+    setChip(
+      $('chip-api'),
+      `API · ${info.nodeCount.toLocaleString('zh-CN')} 节点 / ${info.edgeCount.toLocaleString('zh-CN')} 边`,
+      true,
+    );
+    void activateMode(currentMode ?? 'car', true)
+      .then(() => {
+        refreshTrafficStats?.();
+        networkEditor?.setNetworkInfo(info);
+      })
+      .catch((error: unknown) => console.error('路网更新后刷新失败', error));
+  }
+
   map.on('zoomend', refreshTransferPoints);
   map.on('moveend', refreshTransferPoints);
   map.on('moveend', () => updateRoadViewport());
@@ -735,6 +835,12 @@ async function main(): Promise<void> {
 
   fetchHealth()
     .then((h) => {
+      networkEditor?.setNetworkInfo({
+        generation: 0,
+        nodeCount: h.nodeCount,
+        edgeCount: h.edgeCount,
+        wayCount: h.wayCount,
+      });
       setChip(
         $('chip-api'),
         `API · ${h.nodeCount.toLocaleString()} 节点 / ${h.edgeCount.toLocaleString()} 边`,
@@ -749,6 +855,13 @@ async function main(): Promise<void> {
     (msg: WSMessage) => {
       if (msg.type === 'hello') {
         setChip($('chip-ws'), `WS · 已连接(${msg.payload.edgeCount.toLocaleString()} 边)`, true);
+      } else if (msg.type === 'network-updated') {
+        setChip(
+          $('chip-ws'),
+          `WS · 已连接(${msg.payload.edgeCount.toLocaleString('zh-CN')} 边)`,
+          true,
+        );
+        refreshNetworkFromGeneration(msg.payload);
       }
     },
     (status: WsStatus) => {

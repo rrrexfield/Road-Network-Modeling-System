@@ -57,7 +57,15 @@ describe('选路卡 A* 回放开关', () => {
       getWeightParams: () => ({ speedFactor: 1, speedOverridesKmh: {} }),
       onSearchTraceChange: onTrace,
     });
+    expect(handle.element.querySelector<HTMLElement>('.path-select__metric')!.hidden).toBe(true);
+    expect(handle.element.querySelector<HTMLElement>('.path-select__algorithm')!.hidden).toBe(true);
+    expect(handle.element.querySelector<HTMLElement>('.path-select__cross')!.hidden).toBe(true);
     handle.element.querySelector<HTMLButtonElement>('.path-select__toggle')!.click();
+    expect(handle.element.querySelector<HTMLElement>('.path-select__metric')!.hidden).toBe(false);
+    expect(handle.element.querySelector<HTMLElement>('.path-select__algorithm')!.hidden).toBe(
+      false,
+    );
+    expect(handle.element.querySelector<HTMLElement>('.path-select__cross')!.hidden).toBe(false);
     const astar = [...handle.element.querySelectorAll<HTMLButtonElement>('button')].find(
       (button) => button.textContent === 'A* 回放',
     )!;
