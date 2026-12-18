@@ -27,24 +27,34 @@ import {
   MAP_THEME_STYLE_URLS,
   WUHAN_CENTER,
   WUHAN_ZOOM,
+  buildRoadRenderModel,
+  createPerformanceMonitor,
+  createPerformanceStatus,
   createRoadColorControl,
   createModeControl,
   createPathSelection,
-  createRoadsLayer,
+  createRoadsLayerFromView,
   createTransferPointOverlay,
   createTransferPointsLayers,
   createThemeControl,
   isBasemapReachable,
   loadBasemapStyle,
+  queryRoadViewport,
   readStoredMapTheme,
   shouldShowTransferLabels,
   storeMapTheme,
+  subscribePerformanceSnapshots,
   transportationLayerIds,
   travelModeLabel,
+  unwrapRoadFeature,
   type DisplayMode,
   type MapTheme,
   type PathSelectionHandle,
+  type RoadBounds,
   type RoadColorMode,
+  type RoadRenderItem,
+  type RoadRenderModel,
+  type RoadViewportResult,
 } from './map/index.js';
 import {
   createStatsPanel,
@@ -232,9 +242,25 @@ async function main(): Promise<void> {
     zoom: WUHAN_ZOOM,
     attributionControl: { compact: true },
   });
+  const performanceStatus = createPerformanceStatus();
+  document.getElementById('hud-status')?.append(performanceStatus.element);
+  const performanceMonitor = createPerformanceMonitor();
+  const unsubscribePerformance = subscribePerformanceSnapshots((snapshot) =>
+    performanceStatus.update(snapshot),
+  );
+  performanceStatus.update(performanceMonitor.getSnapshot());
+  performanceMonitor.start();
+  window.addEventListener(
+    'beforeunload',
+    () => {
+      unsubscribePerformance();
+      performanceMonitor.dispose();
+    },
+    { once: true },
+  );
   const scaleControl = new ScaleControl({ maxWidth: 120, unit: 'metric' });
   const scaleElement = scaleControl.onAdd(map);
-  document.getElementById('hud-status')?.append(scaleElement);
+  document.getElementById('map-scale')?.append(scaleElement);
 
   const suppressBasemapTransportation = (): void => {
     if (!map.isStyleLoaded()) return;
@@ -302,8 +328,9 @@ async function main(): Promise<void> {
   // 转换点图标覆盖层:Font Awesome 图标画在地图之上(详见 transfer-point-overlay.ts 的说明)。
   const transferOverlay = createTransferPointOverlay(map);
 
-  let roadsLayer: PathLayer<RoadFeature> | null = null;
-  let currentRoadFeatures: RoadFeature[] = [];
+  let roadsLayer: PathLayer<RoadRenderItem> | null = null;
+  let roadRenderModel: RoadRenderModel | null = null;
+  let roadViewport: RoadViewportResult | null = null;
   let roadColorMode: RoadColorMode = 'highway';
   let transferPoints: TransferPoint[] = [];
   let transferPointLayers: Layer[] = [];
@@ -338,8 +365,9 @@ async function main(): Promise<void> {
     },
     onClick: (info) => {
       if (pathSelection?.isActive() === true) return true; // 选点模式下不弹道路属性
-      if (info.object && info.coordinate) {
-        showProperty(info.object as RoadFeature, info.x, info.y);
+      const feature = unwrapRoadFeature(info.object);
+      if (feature !== null && info.coordinate) {
+        showProperty(feature, info.x, info.y);
         lastShowAt = performance.now();
       } else if (performance.now() - lastShowAt > 150) {
         hideProperty();
@@ -349,11 +377,21 @@ async function main(): Promise<void> {
   });
   map.addControl(overlay);
 
+  const currentRoadBounds = (): RoadBounds => {
+    const bounds = map.getBounds();
+    return {
+      minLon: bounds.getWest(),
+      minLat: bounds.getSouth(),
+      maxLon: bounds.getEast(),
+      maxLat: bounds.getNorth(),
+    };
+  };
+
   const rebuildRoadsLayer = (): void => {
     roadsLayer =
-      currentRoadFeatures.length === 0
+      roadViewport === null
         ? null
-        : createRoadsLayer(currentRoadFeatures, {
+        : createRoadsLayerFromView(roadViewport.items, roadViewport.lod, {
             colorMode: roadColorMode,
             speedContext: {
               speedFactor: weightProfile.speedFactor,
@@ -364,6 +402,37 @@ async function main(): Promise<void> {
     refreshLayers();
   };
   refreshRoadLayer = rebuildRoadsLayer;
+
+  const updateRoadViewport = (loadStartedAt?: number): void => {
+    if (roadRenderModel === null) {
+      roadViewport = null;
+      roadsLayer = null;
+      refreshLayers();
+      performanceMonitor.setRoadRender(null);
+      return;
+    }
+    const viewport = queryRoadViewport(roadRenderModel, currentRoadBounds(), map.getZoom());
+    roadViewport = viewport;
+    rebuildRoadsLayer();
+    performanceMonitor.setRoadRender({
+      lod: viewport.lod,
+      zoom: viewport.zoom,
+      sourceWayCount: roadRenderModel.totalWayCount,
+      visibleWayCount: viewport.visibleWayCount,
+      totalVertexCount: roadRenderModel.totalVertexCount,
+      renderedVertexCount: viewport.renderedVertexCount,
+      indexBuildMs: roadRenderModel.buildMs,
+      viewportQueryMs: viewport.queryMs,
+    });
+    if (loadStartedAt !== undefined) {
+      performanceMonitor.setNetworkLoadMs(performance.now() - loadStartedAt);
+    }
+  };
+
+  const installRoadNetwork = (features: RoadFeature[], loadStartedAt: number): void => {
+    roadRenderModel = buildRoadRenderModel(features);
+    updateRoadViewport(loadStartedAt);
+  };
 
   const roadColorControl = createRoadColorControl({
     initialMode: roadColorMode,
@@ -486,6 +555,7 @@ async function main(): Promise<void> {
   async function activateMode(mode: DisplayMode, initial = false): Promise<void> {
     if (!initial && currentMode === mode) return;
 
+    const loadStartedAt = performance.now();
     const token = ++modeRequestToken;
     const label = travelModeLabel(mode);
     hideProperty();
@@ -509,8 +579,7 @@ async function main(): Promise<void> {
       }
       if (token !== modeRequestToken) return;
 
-      currentRoadFeatures = network.features;
-      rebuildRoadsLayer();
+      installRoadNetwork(network.features, loadStartedAt);
       transferPoints = points;
       transferPointLayers = createTransferPointsLayers(points, map.getZoom(), mapTheme);
       transferOverlay.setPoints(
@@ -542,10 +611,10 @@ async function main(): Promise<void> {
 
       if (initial) {
         try {
+          const fallbackStartedAt = performance.now();
           const baseNetwork = await fetchNetwork();
           if (token !== modeRequestToken) return;
-          currentRoadFeatures = baseNetwork.features;
-          rebuildRoadsLayer();
+          installRoadNetwork(baseNetwork.features, fallbackStartedAt);
           transferPoints = [];
           transferPointLayers = [];
           transferOverlay.setPoints([]);
@@ -582,6 +651,8 @@ async function main(): Promise<void> {
 
   map.on('zoomend', refreshTransferPoints);
   map.on('moveend', refreshTransferPoints);
+  map.on('moveend', () => updateRoadViewport());
+  map.on('resize', () => updateRoadViewport());
   map.on('movestart', hideProperty);
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') hideProperty();
