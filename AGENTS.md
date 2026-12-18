@@ -96,6 +96,20 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## 三、多人协作同步区(随项目增量更新)
 
+**C作业四重建进展：2026-12-17（feature/custom-network-format，本地）**
+
+io公开rebuildNetworkTopology/RebuiltNetwork/RebuiltModeTurns/TurnRestoreResult；默认仅base，显式modes重新方向/道路/节点过滤，loaded失效旧meta/geojson。turns按模式返回新图pairs与issues（ordinal为输入快照下标；missing-segment/ambiguous-segment/geometry-changed），复用TurnRestrictionStore.match，SQLite也走同一匹配逻辑。saved=true空规则不回退OSM，saved=false从新关系导入。不安装运行时或自动写盘，A先检查诊断再按409保护/发布。详见docs/network-rebuild.md；本地已完成重建，历史段落的待完成状态以本段为准。
+
+**C作业四第二批进展：2026-12-17（feature/custom-network-format，本地）**
+
+同批公开importGeoJson/exportGeoJson及NetworkGeoJson/GeoJsonDiagnostic。默认标准道路LineString，includeTopology=true可选gisalgo:network扩展；普通第三方线独立建点、不凭跨way坐标接路，并返回诊断；扩展与标准线不一致拒绝导入。GeoJSON已实现，后续待编辑重建和HTTP接线，见docs/geojson-network.md。
+
+io公开importCustomNetwork/exportCustomNetwork、CustomNetworkV1、StableTurnRecord；NetworkDocument可带按模式的turns。PersistentTurnService.getStableSnapshot返回当前有效规则的稳定段标识与saved状态，无额外数据库读取，恢复失配拒绝导出。saved=true且空规则代表用户清空，不能回退OSM；缺模式表示未提供。已完成自定义格式与GeoJSON数据往返，不自动应用文件禁转或接HTTP；编辑重建仍待完成。格式见docs/custom-network-v1.md；未改变SQLite schema。
+
+**C作业四更新：2026-12-17（feature/osm-xml-core，待审）**
+
+按#83公开io/importOsmXml及NetworkDocument/fromLoadedNetwork/toLoadedNetwork，接受异步字节流、返回限量诊断和进度，复用LoadedNetwork全部现有字段。转换共享只读引用；编辑创建新document须失效meta/geojson缓存，后续重建入口将统一处理。第一批不含人工禁转导出或HTTP；规模合成数据与武汉实测区分。详见docs/plans/c-sprint4-io.md。
+
 **最后更新:2026-11-26(作业三 A 侧集成:PR #72/#73 合入 + shared 契约冻结 + 压缩/交通接线 + 验收清单)**
 
 2026-11-26 A 交付。**①PR #72(B 度-2 压缩)与 PR #73(D 拥堵/事件/可达性)已评审并合入 main(`ea24107`/`4f60a60`)**;#73 与 #72 的 CHANGELOG/AI日志 冲突由 A 把 main 合入 D 分支解决。**②`shared/src/index.ts` 冻结 Sprint 3 契约**:`CompressionStats`、`CompressionReportResponse`、`AccessibilityByHighway`、`AccessibilityReport`(含 `profile` 与 `traffic` 摘要)、`AccessibilityTrafficSummary`、`CongestionAnchor`、`CongestionProfile`、`TrafficEventKind`、`TrafficEvent`;`PathResponse` 增加可选 `compression?: { applied, turnVersion }`(非破坏性)。D/B 后续把本地类型改为 re-export 即可,不得再重复定义。压缩边记录(`originalEdgeIds`)留在图模块内部,不下发前端。**③运行时接线**:`/api/path` 新增 `compressed=1|0`(只接受显式值,必须与单模态 `mode` 同用,与 `modes=` 互斥);压缩图按 `(mode, 禁转表版本号)` 惰性构建,**缓存挂在 `ModalRuntime` 实例**上;禁转谓词把合成边 id 映射为压缩边内首/末原图边;路径 `expandPath` 还原原图节点/边;端点落在被压缩节点时透明回退原图并返回 `applied=false`。新增 `GET /api/compression?mode=`。**④保留集补充**:除 issue #63 的五类外,把**禁转 via 节点的一邻域**也保留——真实数据复测发现禁转绕行需要在 via 相邻节点掉头,压缩掉该节点会让压缩路径合法但非最优(542.97 m vs 原图 491.75 m);加入后逐位一致。多跳绕行掉头仍不保证。**⑤交通接线**:`/api/path` 用 `parseTrafficParams(query, TRAFFIC_EVENTS)` 作为 `createModeEdgeWeight` 第 4 参,`server/src/index.ts` 同时传给 `/api/stats`(事件场景暂为空数组)。**⑥验收**:新增 9 项接线测试,全仓 55 文件 469 项、三包 typecheck、ESLint、前端构建全绿;新增 `docs/作业三验收清单.md`。武汉实测:car 532,029/986,418 → 78,955/187,784(节点 85.16%、边 80.96%);同一保留节点对压缩/原图路径逐位一致;walk 禁转闭环 451.42→491.75→恢复、版本 +1;hour=8.5 时间 212.93→365.87 s、`congestion=off` 回基线;可达性 5/15/30 分钟 5,117/116,265/273,652 节点。**已知**:`data/derived/wuhan-turns.sqlite` car 数据集存在 missing-segment(ordinal 49),服务拒绝覆盖(409),car 禁转写入演示改用 walk;端到端路径耗时被 O(V) 吸附主导,搜索内核 6.25×(B)。
