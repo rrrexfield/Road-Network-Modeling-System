@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### Added(作业三 · 权重着色、地图主题与转换点显示)
+
+- 路网支持按等级、按车速和按拥堵三种着色模式；车速使用当前权重配置和等级速度表，拥堵暂时使用明确标注的确定性模拟数据，控件提供同口径动态图例。
+- 右上角新增深色、白色、正常三套 OpenFreeMap 底图主题；主题同步到浮层、地图控件、图表画布和状态色，并通过 `localStorage` 保持选择。
+- 在线底图样式在交给 MapLibre 前删除 `transportation*` 图层，避免底图自带道路覆盖业务路网着色；离线时按主题使用纯色降级。
+- 转换点颜色改为跟随主题，覆盖层降到业务面板下方；15 级以下显示小点，15 级以上图标随地图缩放放大并封顶 2.4 倍。
+- 增加公制比例尺，作为底部状态条子项排在“底图 · 当前主题”徽标右侧；移除易被遮挡的 MapLibre 缩放/指北控件。
+- 禁止掉头改为标记目标 Way 穿过路口的两侧道路臂，不绘制容易漂移的箭头。
 ### Added(作业四 A 侧:A* 搜索回放接线,issue #81/#82)
 
 - `shared/src/index.ts` 冻结 `SearchTraceStep`、`SearchTraceFrontierEntry`、`SearchTraceFrontierSnapshot`、`SearchTrace`,并在 `PathResponse` 增加可选 `trace`(非破坏性);graph 模块的 `AStarTrace.path` 在 API 层映射为 `finalPath`。
