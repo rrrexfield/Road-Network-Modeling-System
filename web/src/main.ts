@@ -8,6 +8,7 @@ import type {
   NetworkStats,
   RoadFeature,
   RoadFeatureCollection,
+  SearchTrace,
   TransferPoint,
   WeightProfile,
   WSMessage,
@@ -58,9 +59,16 @@ import {
   createTurnRestrictionLayers,
   type TurnEditorHandle,
 } from './panels/editor/index.js';
+import {
+  buildSearchTraceGeometry,
+  createSearchReplayPanel,
+  neededTraceEdgeIds,
+  type SearchReplayPanelHandle,
+} from './replay/index.js';
 
 /** 选路模块句柄；在 main() 中创建后供面板回调使用。 */
 let pathSelection: PathSelectionHandle | null = null;
+let searchReplay: SearchReplayPanelHandle | null = null;
 /** 权重或着色模式变化后由宿主重建路网图层。 */
 let refreshRoadLayer: (() => void) | null = null;
 let refreshTransferPointPresentation: (() => void) | null = null;
@@ -311,6 +319,8 @@ async function main(): Promise<void> {
     if (roadsLayer !== null) layers.push(roadsLayer);
     layers.push(...transferPointLayers);
     layers.push(...restrictionLayers);
+    if (searchReplay !== null) layers.push(...searchReplay.getLayers());
+    // 起终点标记压在回放图层之上；A* 回放时选路卡的静态整条路径会自动隐藏。
     if (pathSelection !== null) layers.push(...pathSelection.getLayers());
     overlay.setProps({ layers });
   };
@@ -371,6 +381,44 @@ async function main(): Promise<void> {
   (document.getElementById('app') ?? document.body).append(leftStack);
   (document.getElementById('app') ?? document.body).append(roadColorControl.element);
 
+  let replayRequestToken = 0;
+  let baseFeaturesPromise: Promise<RoadFeature[]> | null = null;
+  const loadBaseFeatures = (): Promise<RoadFeature[]> => {
+    if (baseFeaturesPromise === null) {
+      baseFeaturesPromise = fetchNetwork().then((collection) => collection.features);
+    }
+    return baseFeaturesPromise;
+  };
+  const handleSearchTraceChange = (
+    result: { trace: SearchTrace; coordinates: [number, number][] } | null,
+  ): void => {
+    const token = ++replayRequestToken;
+    if (result === null) {
+      searchReplay?.clear();
+      return;
+    }
+    void loadBaseFeatures()
+      .then((features) => {
+        if (token !== replayRequestToken || searchReplay === null) return;
+        const needed = neededTraceEdgeIds(result.trace.steps, result.trace.frontiers);
+        searchReplay.setTrace({
+          trace: result.trace,
+          finalCoordinates: result.coordinates,
+          geometry: buildSearchTraceGeometry(features, needed),
+        });
+        pathSelection?.setReplayDisplayed(true);
+      })
+      .catch((error: unknown) => {
+        if (token === replayRequestToken) searchReplay?.clear();
+        console.error('A* 回放几何准备失败', error);
+      });
+  };
+  searchReplay = createSearchReplayPanel({
+    onLayersChange: refreshLayers,
+    onDismiss: () => pathSelection?.setReplayDisplayed(false),
+  });
+  (document.getElementById('app') ?? document.body).append(searchReplay.element);
+
   pathSelection = createPathSelection({
     map,
     container: leftStack,
@@ -386,6 +434,7 @@ async function main(): Promise<void> {
       speedFactor: weightProfile.speedFactor,
       speedOverridesKmh: weightProfile.speedOverridesKmh,
     }),
+    onSearchTraceChange: handleSearchTraceChange,
   });
 
   turnEditor = createTurnEditor({

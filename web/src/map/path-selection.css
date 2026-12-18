@@ -252,3 +252,16 @@
     width: 210px;
   }
 }
+
+.path-select__algorithm {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  transition: opacity 0.15s;
+}
+
+.path-select__algorithm.is-disabled {
+  opacity: 0.38;
+}
