@@ -96,6 +96,16 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## 三、多人协作同步区(随项目增量更新)
 
+**C作业四重建进展：2026-12-17（feature/custom-network-format，本地）**
+
+io公开rebuildNetworkTopology/RebuiltNetwork/RebuiltModeTurns/TurnRestoreResult；默认仅base，显式modes重新方向/道路/节点过滤，loaded失效旧meta/geojson。turns按模式返回新图pairs与issues（ordinal为输入快照下标；missing-segment/ambiguous-segment/geometry-changed），复用TurnRestrictionStore.match，SQLite也走同一匹配逻辑。saved=true空规则不回退OSM，saved=false从新关系导入。不安装运行时或自动写盘，A先检查诊断再按409保护/发布。详见docs/network-rebuild.md；本地已完成重建，历史段落的待完成状态以本段为准。
+
+**C作业四第二批进展：2026-12-17（feature/custom-network-format，本地）**
+
+同批公开importGeoJson/exportGeoJson及NetworkGeoJson/GeoJsonDiagnostic。默认标准道路LineString，includeTopology=true可选gisalgo:network扩展；普通第三方线独立建点、不凭跨way坐标接路，并返回诊断；扩展与标准线不一致拒绝导入。GeoJSON已实现，后续待编辑重建和HTTP接线，见docs/geojson-network.md。
+
+io公开importCustomNetwork/exportCustomNetwork、CustomNetworkV1、StableTurnRecord；NetworkDocument可带按模式的turns。PersistentTurnService.getStableSnapshot返回当前有效规则的稳定段标识与saved状态，无额外数据库读取，恢复失配拒绝导出。saved=true且空规则代表用户清空，不能回退OSM；缺模式表示未提供。已完成自定义格式与GeoJSON数据往返，不自动应用文件禁转或接HTTP；编辑重建仍待完成。格式见docs/custom-network-v1.md；未改变SQLite schema。
+
 **C作业四更新：2026-12-17（feature/osm-xml-core，待审）**
 
 按#83公开io/importOsmXml及NetworkDocument/fromLoadedNetwork/toLoadedNetwork，接受异步字节流、返回限量诊断和进度，复用LoadedNetwork全部现有字段。转换共享只读引用；编辑创建新document须失效meta/geojson缓存，后续重建入口将统一处理。第一批不含人工禁转导出或HTTP；规模合成数据与武汉实测区分。详见docs/plans/c-sprint4-io.md。

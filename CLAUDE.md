@@ -96,6 +96,16 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## 三、多人协作同步区(随项目增量更新)
 
+**C作业四重建进展：2026-12-17（feature/custom-network-format，本地）**
+
+io公开rebuildNetworkTopology/RebuiltNetwork/RebuiltModeTurns/TurnRestoreResult；默认仅base，显式modes重新方向/道路/节点过滤，loaded失效旧meta/geojson。turns按模式返回新图pairs与issues（ordinal为输入快照下标；missing-segment/ambiguous-segment/geometry-changed），复用TurnRestrictionStore.match，SQLite也走同一匹配逻辑。saved=true空规则不回退OSM，saved=false从新关系导入。不安装运行时或自动写盘，A先检查诊断再按409保护/发布。详见docs/network-rebuild.md；本地已完成重建，历史段落的待完成状态以本段为准。
+
+**C作业四第二批进展：2026-12-17（feature/custom-network-format，本地）**
+
+同批公开importGeoJson/exportGeoJson及NetworkGeoJson/GeoJsonDiagnostic。默认标准道路LineString，includeTopology=true可选gisalgo:network扩展；普通第三方线独立建点、不凭跨way坐标接路，并返回诊断；扩展与标准线不一致拒绝导入。GeoJSON已实现，后续待编辑重建和HTTP接线，见docs/geojson-network.md。
+
+io公开importCustomNetwork/exportCustomNetwork、CustomNetworkV1、StableTurnRecord；NetworkDocument可带按模式的turns。PersistentTurnService.getStableSnapshot返回当前有效规则的稳定段标识与saved状态，无额外数据库读取，恢复失配拒绝导出。saved=true且空规则代表用户清空，不能回退OSM；缺模式表示未提供。已完成自定义格式与GeoJSON数据往返，不自动应用文件禁转或接HTTP；编辑重建仍待完成。格式见docs/custom-network-v1.md；未改变SQLite schema。
+
 **最后更新:2026-12-07(作业四 A 侧:A* 回放契约与 `/api/path` 接线;PR/issue 状态)**
 
 2026-12-07 A 交付。**①`shared/src/index.ts` 冻结 `SearchTrace`**:`SearchTraceStep`、`SearchTraceFrontierEntry`、`SearchTraceFrontierSnapshot`、`SearchTrace`(`steps/frontiers/finalPath/expandedEdges/poppedEntries/elapsedMs`);`PathResponse` 增加可选 `trace`(非破坏性)。graph 模块的 `AStarTrace.path` 在 API 层映射为 `finalPath`,B 模块不改。**②`/api/path` 新增 `algorithm=dijkstra|astar`(缺省 dijkstra,行为不变)与 `trace=1|0`(缺省关闭)**:`trace` 仅与 `astar` 同用,且与 `modes=`、`compressed=1` 互斥;`algorithm=astar` 与 `modes=` 互斥;非法值 400。压缩图 + astar(不带 trace)仍支持并按 `expandPath` 还原。**③时间口径启发式必须显式传入**:graph 缺省启发式是距离域,对秒权重会高估;A 用当前 profile 下最大有效速度,拥堵启用时按曲线/等级敏感度最坏除数与 `speedFactor>1` 事件乘子构造可采纳上界。**④`web/src/api-client.ts`** 的 `buildPathQuery`/`fetchPath` 增加可选 `PathRunOptions { algorithm, trace }`,缺省请求不变。**⑤验收**:56 文件 490 项测试(1 项基准跳过)、三包 typecheck、ESLint、前端构建全绿;真实武汉 walk 16.0 km 路径 A* 与 Dijkstra `distance=15991.748752` 一致,`trace=1` 返回 10,000 steps/1,000 frontiers/62,427 expanded,`metric=time&hour=8.5` 的 21,139.335578 也一致,非法组合均 400。**⑥PR/issue**:PR #79 base 已改到 main;E 的 #76 待合并、#79 需 E rebase 解 `turn-restriction-arcs.ts` 冲突后关闭 #66;A 的 PR #87 已开且 CI 绿,待评审/合并;B 的 #82 待 #87 合入后关闭。**⑦未完成/边界**:编辑器 REST 与 WS `network-updated`、OSM XML 导入/GeoJSON 导出、视口裁剪/LOD 仍待 C #83、D #84、E #85;服务端当前无增量拓扑重建、ModalRuntime/stats 缓存失效入口与 WS 广播,故 A 不先做半成品。GitHub 写操作(合并/评审/评论)在本会话被自动模式权限拦截,由用户授权后执行。

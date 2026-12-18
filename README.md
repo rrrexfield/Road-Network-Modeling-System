@@ -2,6 +2,14 @@
 
 C作业四第一批（feature/osm-xml-core，待审）：io公开`importOsmXml`、`NetworkDocument`、`fromLoadedNetwork`/`toLoadedNetwork`，供A接上传流与现有运行时。实现状态和验证边界见[交接说明](docs/plans/c-sprint4-io.md)。
 
+C作业四第二批进行中（feature/custom-network-format，本地）：新增`importCustomNetwork`/`exportCustomNetwork`与`PersistentTurnService.getStableSnapshot`，保留业务数据和按模式的稳定禁转快照；文件格式见[自定义 JSON v1](docs/custom-network-v1.md)。尚未接 HTTP，也未自动恢复文件内禁转至新运行时。
+
+同分支新增`importGeoJson`/`exportGeoJson`：普通道路线不凭坐标重合接路，可选`includeTopology`保留原拓扑与禁转；边界与调用见[GeoJSON 说明](docs/geojson-network.md)。
+
+编辑后可调用`rebuildNetworkTopology(document, { modes })`，返回新基础图、指定模式图及禁转恢复诊断；默认仅基础图，不自动写库或发布运行时。见[重建接口](docs/network-rebuild.md)。
+
+本批武汉真实子集验收与复现命令见[性能记录](docs/sprint4-wuhan-benchmark.md)，含未恢复的关系诊断及内存测量边界。
+
 2026-11-26 作业三集成完成：B 的 PR #72（度-2 压缩，main `ea24107`）与 D 的 PR #73（拥堵/事件时间槽权重 + 等时圈可达性，main `4f60a60`）已由 A 评审并合入；A 冻结 `shared/` 的 Sprint 3 契约，`/api/path` 新增 `compressed=1`（压缩/原图可切换）与 `hour/congestion/events` 交通参数，新增 `GET /api/compression?mode=`。验收清单与武汉实测见 [作业三验收清单](docs/作业三验收清单.md)。
 
 2026-11-20 作业三看板：PR #68（C 的作业三压缩输入接口 `CompressionWayIndex` / `collectCompressionProtectedNodes` / `PersistentTurnService.getCompressionState`）已由 A 评审并合入 main（`556c274`）；缺口单 #64(B 度-2 压缩) / #65(D 拥堵·事件·可达性) / #66(E 权重可视化) 已指派并附 A 的口径，A 侧跟踪单为 #69。分工与交付口径见 [作业三分工文档](docs/plans/a-sprint3-division.md)。

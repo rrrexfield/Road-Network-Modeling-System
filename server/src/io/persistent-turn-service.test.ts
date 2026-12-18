@@ -48,6 +48,7 @@ describe('PersistentTurnService 可交接运行链路', () => {
     const topology = buildTopology(nodes, ways);
     const service = new PersistentTurnService(topology, opts);
     expect(service.getCompressionState()).toEqual({ version: 0, protectedNodeIds: [2] });
+    expect(service.getStableSnapshot()).toMatchObject({ saved: false, records: [{ viaNode: 2 }] });
     service.getCompressionState().protectedNodeIds.length = 0;
     expect(service.getCompressionState().protectedNodeIds).toEqual([2]);
     service.setTurns(2, { forbidden: [{ fromEdge: 0, toEdge: 2 }] });
@@ -130,6 +131,7 @@ describe('PersistentTurnService 可交接运行链路', () => {
     const changed = buildTopology(nodes, [ways[0]!, ways[2]!]);
     const restarted = new PersistentTurnService(changed, opts);
     expect(restarted.restoreIssues).toHaveLength(1);
+    expect(() => restarted.getStableSnapshot()).toThrow('失配');
     expect(() => restarted.setTurns(2, { forbidden: [] })).toThrow('失配');
   });
 });

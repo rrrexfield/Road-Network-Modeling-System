@@ -1,4 +1,21 @@
 export { loadNetwork, type LoadedNetwork, type LoadedWay } from './loader.js';
+export {
+  exportGeoJson,
+  importGeoJson,
+  type NetworkGeoJson,
+  type GeoJsonDiagnostic,
+} from './geojson.js';
+export {
+  exportCustomNetwork,
+  importCustomNetwork,
+  type CustomNetworkV1,
+} from './custom-network.js';
+export type { StableTurnRecord, TurnRestoreResult } from './turn-restriction-store.js';
+export {
+  rebuildNetworkTopology,
+  type RebuiltNetwork,
+  type RebuiltModeTurns,
+} from './rebuild-network.js';
 export { fromLoadedNetwork, toLoadedNetwork, type NetworkDocument } from './network-document.js';
 export {
   importOsmXml,
