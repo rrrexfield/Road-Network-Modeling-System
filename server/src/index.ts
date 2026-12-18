@@ -7,11 +7,11 @@ import websocket from '@fastify/websocket';
 import { fileURLToPath } from 'node:url';
 import type { TrafficEvent } from '@gisalgo/shared';
 import { loadNetwork } from './io/loader.js';
-import { registerRoutes } from './api/routes.js';
+import { createNetworkRuntime, registerRoutes } from './api/routes.js';
 import { createModalRuntimeRegistry, setActiveModalRuntimeRegistry } from './api/index.js';
 import { buildTopology, createTopologyReport } from './topology/index.js';
 import { Graph, computeTopologyStats } from './graph/index.js';
-import { registerWeightRoutes } from './weights/index.js';
+import { registerWeightRoutes, type StatsInput } from './weights/index.js';
 
 const DATA_URL = new URL('../../data/derived/wuhan-roads.json', import.meta.url);
 const TURNS_DB_PATH = fileURLToPath(
@@ -94,29 +94,38 @@ async function main(): Promise<void> {
     app.log.warn(`多模态接口暂不可用:${modal.unavailableReason ?? '派生数据不可用'}`);
   }
 
-  await registerRoutes(
-    app,
+  const counts = {
+    nodeCount: graph.nodeCount,
+    edgeCount: graph.edgeCount,
+    wayCount: topology.ways.size,
+  };
+  const pathDeps = { graph, wayHighway, trafficEvents: TRAFFIC_EVENTS };
+  const statsInput: StatsInput = {
+    nodes: topology.nodes,
+    edges: topology.edges,
+    wayHighway,
+    edgeLength: (edge) => graph.edgeLength(edge.id),
+    // 传全量 way 标签表以启用属性完整率(issue #23 / #47);
+    // 口径为「按 way 统计」,故不能按参与构边的 way 过滤。
+    ways: topology.ways,
+  };
+  // 作业四(issue #81):运行时编辑/导入通过此实例原子替换共享对象并递增 generation。
+  const networkRuntime = createNetworkRuntime({
     network,
-    {
-      nodeCount: graph.nodeCount,
-      edgeCount: graph.edgeCount,
-      wayCount: topology.ways.size,
-    },
-    { graph, wayHighway, trafficEvents: TRAFFIC_EVENTS },
+    counts,
+    pathDeps,
+    statsInput,
     modal,
-  );
+    initialTopologyStats: topologyStats,
+  });
+
+  await registerRoutes(app, network, counts, pathDeps, modal, networkRuntime);
   await app.register(registerWeightRoutes, {
-    network: {
-      nodes: topology.nodes,
-      edges: topology.edges,
-      wayHighway,
-      edgeLength: (edge) => graph.edgeLength(edge.id),
-      // 传全量 way 标签表以启用属性完整率(issue #23 / #47);
-      // 口径为「按 way 统计」,故不能按参与构边的 way 过滤。
-      ways: topology.ways,
-    },
+    network: statsInput,
     topology: topologyStats,
     events: TRAFFIC_EVENTS,
+    getGeneration: () => networkRuntime.generation,
+    getTopology: () => networkRuntime.topologyStats,
   });
   
 

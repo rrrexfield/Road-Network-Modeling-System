@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### Added(作业四 A 侧：路网导入/导出/编辑 REST、运行时替换与缓存失效,issue #81/#83)
+
+- `shared/src/index.ts` 冻结 `NetworkImportFormat`、`NetworkExportFormat`、`NetworkImportDiagnostic`、`NetworkGenerationInfo`、`NetworkImportResponse`、`NetworkEditResponse`、`NodeUpsertRequest`、`WayUpsertRequest`，并给 `WSMessage` 增加 `network-updated`。
+- 新增 `server/src/api/network-runtime.ts`（`NetworkRuntime`）：维护当前 `NetworkDocument` 与 generation，编辑/导入后先 `rebuildNetworkTopology`、`new Graph` 与拓扑统计，全部成功才同步替换共享 `network`、`counts`、`pathDeps`、`statsInput`，清空 `ModalRuntimeRegistry` 缓存并递增 generation；失败时旧运行时不变。支持节点/道路增改删，删除仍被道路引用的节点返回 409，道路引用不存在节点返回 400。
+- 新增 `server/src/api/network-routes.ts`：`POST /api/import/osm`（`application/xml|text/xml` 原始流直通 C 的 `importOsmXml`）、`POST /api/import/geojson`、`POST /api/import/custom`、`GET /api/export?format=geojson|gisalgo-custom&includeTopology=`（带 `X-Network-Generation`，导出附已初始化模态的稳定禁转快照，恢复失配 409）、`PUT/DELETE /api/network/nodes/:nodeId`、`PUT/DELETE /api/network/ways/:wayId`。成功变更经 WS 向已连接客户端广播 `network-updated`。
+- `server/src/api/routes.ts` 的 `/api/path` 改为按请求读取当前 `pathDeps`，`/api/health`、`/api/network` 与模态缓存同步看到新运行时；`server/src/index.ts` 组装可变 `counts/pathDeps/statsInput` 并创建唯一 `NetworkRuntime`。
+- `server/src/weights/routes.ts`（D 目录最小跨目录钩子，供 #84）：`WeightRoutesOptions` 增加可选 `getGeneration`/`getTopology`，generation 变化时清空统计与可达性缓存并按最新拓扑重算；缺省保持原缓存行为。
+- 运行时编辑/导入只作用于内存，**不自动覆盖** `data/derived/`；需要持久化修改时显式导出。导入文件内的 `turns` 保留在当前文档并随导出输出，不自动写 SQLite 禁转库。
+- 新增 `server/src/api/network-routes.test.ts` 8 项测试（解析/编辑/路径与模态与统计联动/校验 400·404·409/GeoJSON 与 custom 与 OSM 往返/WS 广播）；全仓 64 文件 538 项通过（1 项基准跳过），三包 typecheck、ESLint、前端构建全绿。
+
 ### Added(作业四 A 侧:api-client 收编时段参数与交通配置读取,issue #93)
 
 - `web/src/api-client.ts` 的 `PathWeightParams` 增加可选时段参数:`hour`(0–24,给出即下发 `hour`)、`congestion`(显式 `false` 下发 `congestion=off`)、`events`(显式 `false` 下发 `events=off`);`buildPathQuery` / `fetchPath` 自动透传,不传时段参数时请求形状与既有行为完全一致。`PathRunOptions`(PR #90)仍为末尾可选参数,互不干扰。

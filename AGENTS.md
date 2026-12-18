@@ -96,6 +96,10 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## 三、多人协作同步区(随项目增量更新)
 
+**A作业四进展：2026-12-18（feature/a-sprint4-network-api，本地）**
+
+A 已实现导入/导出与在线编辑 REST：`POST /api/import/osm`（`application/xml|text/xml` 原始流直通 C 的 `importOsmXml`）、`POST /api/import/geojson`、`POST /api/import/custom`、`GET /api/export?format=geojson|gisalgo-custom&includeTopology=`、`PUT/DELETE /api/network/nodes/:nodeId`、`PUT/DELETE /api/network/ways/:wayId`。`shared/` 冻结 `NetworkImportFormat/NetworkExportFormat/NetworkImportDiagnostic/NetworkGenerationInfo/NetworkImportResponse/NetworkEditResponse/NodeUpsertRequest/WayUpsertRequest`，`WSMessage` 增加 `network-updated`。`NetworkRuntime` 在编辑/导入后先全量重建再原子替换共享 `network/counts/pathDeps/statsInput`，清空模态缓存并递增 generation；失败保持旧状态。节点被道路引用时删除 409，道路引用缺失节点 400。导出附带已初始化模态的稳定禁转快照，恢复失配 409。**口径**：编辑/导入只替换内存运行时，不自动覆盖 `data/derived/`，不自动把导入文件的 `turns` 写 SQLite；需持久化时显式导出。`weights/routes.ts` 增加可选 `getGeneration/getTopology`（A 为 #84 做的最小跨目录钩子，缺省缓存行为不变），generation 变化时清空统计/可达性缓存。新增 8 项路由测试，全仓 64 文件 538 项通过（1 项基准跳过）、三包 typecheck、ESLint、前端构建全绿。**未完**：E 的编辑器前端 UI（#85）与 #81 交付文档（用户手册/演示视频/验收清单）尚未完成；D 的 #84 深度缓存/性能项可基于该 generation 钩子继续。
+
 **C作业四重建进展：2026-12-17（feature/custom-network-format，本地）**
 
 io公开rebuildNetworkTopology/RebuiltNetwork/RebuiltModeTurns/TurnRestoreResult；默认仅base，显式modes重新方向/道路/节点过滤，loaded失效旧meta/geojson。turns按模式返回新图pairs与issues（ordinal为输入快照下标；missing-segment/ambiguous-segment/geometry-changed），复用TurnRestrictionStore.match，SQLite也走同一匹配逻辑。saved=true空规则不回退OSM，saved=false从新关系导入。不安装运行时或自动写盘，A先检查诊断再按409保护/发布。详见docs/network-rebuild.md；本地已完成重建，历史段落的待完成状态以本段为准。
@@ -224,7 +228,7 @@ PR #19–#22 合入(2026-10-29):`/api/path` 采用 issue #18 的**方案 A(服�
 ### API 格式
 
 - REST 统一前缀 `/api`,资源名 kebab-case(如 `/api/health`);响应 JSON、字段 camelCase;错误响应 `{ "error": { "message": "..." } }`。
-- 当前已注册端点:`GET /api/health`、`GET /api/network`(带 `?mode=car|walk|bike|bus` 返回该模态路网,不带 mode 行为不变)、`GET /api/transfer-points?mode=`、**`GET /api/intersections/nearest?lon=&lat=&mode=&maxDistanceM=`**(坐标反查可编辑路口)、`GET /api/intersections/:nodeId/turns?mode=`、`PUT /api/intersections/:nodeId/turns?mode=`、`GET /api/path`(**带 `?mode=` 时走该模态子图并施加该模态的禁转;缺省走基础图、不施加禁转**)、`GET /api/weights/profile`、`GET /api/stats`、WS `/ws`。转向限制的 `mode` 缺省为 `car`。
+- 当前已注册端点:`GET /api/health`、`GET /api/network`(带 `?mode=car|walk|bike|bus` 返回该模态路网,不带 mode 行为不变)、`POST /api/import/osm|geojson|custom`、`GET /api/export?format=geojson|gisalgo-custom`、`PUT/DELETE /api/network/nodes/:nodeId`、`PUT/DELETE /api/network/ways/:wayId`、`GET /api/transfer-points?mode=`、**`GET /api/intersections/nearest?lon=&lat=&mode=&maxDistanceM=`**(坐标反查可编辑路口)、`GET /api/intersections/:nodeId/turns?mode=`、`PUT /api/intersections/:nodeId/turns?mode=`、`GET /api/path`(**带 `?mode=` 时走该模态子图并施加该模态的禁转;缺省走基础图、不施加禁转**)、`GET /api/weights/profile`、`GET /api/stats`、WS `/ws`(编辑/导入成功广播 `network-updated`)。转向限制的 `mode` 缺省为 `car`。
 - WebSocket 消息信封 `{ "type": "...", "payload": { ... } }`,`type` 为判别字段(见 `WSMessage`)。
 - 跨端契约类型(领域模型、API 出入参、WS 消息)统一定义于 `shared/src/index.ts`,前后端禁止重复定义;契约变更须评审。
 

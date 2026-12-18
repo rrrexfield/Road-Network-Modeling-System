@@ -31,6 +31,14 @@ export interface WeightRoutesOptions {
    * 由组装层(A)传入;查询串 events=off 可按次关闭。缺省无事件。
    */
   events?: readonly TrafficEvent[];
+  /**
+   * 当前内存路网的 generation(作业四 issue #84/A 集成)。
+   * 提供时,编辑/导入后 generation 变化会清空统计与可达性缓存,避免返回旧图结果;
+   * 缺省保持既有缓存行为。
+   */
+  getGeneration?: () => number;
+  /** 当前拓扑指标(可选);缺省沿用注册时的 topology。 */
+  getTopology?: () => TopologyStats | undefined;
 }
 
 /** 解析查询串里的正有限数;缺省、空串、非数字或非正数一律返回 undefined。 */
@@ -191,11 +199,25 @@ export async function registerWeightRoutes(
   const { network, topology, events } = options;
 
   const statsCache = new Map<string, NetworkStats>();
+  const accessibilityCache = new Map<string, AccessibilityReport>();
+  let activeGeneration = options.getGeneration?.() ?? 0;
+  const clearCachesIfNetworkChanged = (): void => {
+    const next = options.getGeneration?.() ?? 0;
+    if (next === activeGeneration) return;
+    activeGeneration = next;
+    statsCache.clear();
+    accessibilityCache.clear();
+  };
   const statsFor = (profile: WeightProfile, traffic?: TrafficConditions): NetworkStats => {
+    clearCachesIfNetworkChanged();
     const key = profileCacheKey(profile, traffic);
     const cached = statsCache.get(key);
     if (cached !== undefined) return cached;
-    const stats = computeNetworkStats(network, { profile, topology, traffic });
+    const stats = computeNetworkStats(network, {
+      profile,
+      topology: options.getTopology?.() ?? topology,
+      traffic,
+    });
     if (statsCache.size >= STATS_CACHE_LIMIT) {
       const oldest = statsCache.keys().next().value;
       if (oldest !== undefined) statsCache.delete(oldest);
@@ -209,10 +231,10 @@ export async function registerWeightRoutes(
   app.log.info(`统计缓存预热完成: ${Math.round(performance.now() - warmupStartedAt)} ms`);
 
   // 可达性:邻接表与权重闭包按次构建 O(E),结果按参数缓存。
-  const accessibilityCache = new Map<string, AccessibilityReport>();
   const accessibilityFor = (
     params: NonNullable<ReturnType<typeof parseAccessibilityParams>>,
   ): AccessibilityReport => {
+    clearCachesIfNetworkChanged();
     const key = JSON.stringify([
       params.originNode,
       params.budgetMinutes,

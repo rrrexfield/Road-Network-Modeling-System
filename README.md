@@ -10,6 +10,8 @@ C作业四第二批进行中（feature/custom-network-format，本地）：新�
 
 本批武汉真实子集验收与复现命令见[性能记录](docs/sprint4-wuhan-benchmark.md)，含未恢复的关系诊断及内存测量边界。
 
+2026-12-18 作业四 A 侧（`feature/a-sprint4-network-api`，本地）：新增导入/导出与在线编辑 REST（`POST /api/import/osm|geojson|custom`、`GET /api/export`、`PUT/DELETE /api/network/nodes/:nodeId`、`PUT/DELETE /api/network/ways/:wayId`）及 WS `network-updated` 广播；`shared/` 冻结相关契约。成功编辑/导入先全量重建再原子替换进程内运行时（不自动覆盖 `data/derived/`），递增 `generation` 使 `/api/stats`、`/api/accessibility` 与模态缓存失效，并立即作用于 `/api/path`、`/api/network`、`/api/health`；节点仍被道路引用时删除返回 409。详见下方 API 表与 [CHANGELOG](docs/CHANGELOG.md)。
+
 2026-11-26 作业三集成完成：B 的 PR #72（度-2 压缩，main `ea24107`）与 D 的 PR #73（拥堵/事件时间槽权重 + 等时圈可达性，main `4f60a60`）已由 A 评审并合入；A 冻结 `shared/` 的 Sprint 3 契约，`/api/path` 新增 `compressed=1`（压缩/原图可切换）与 `hour/congestion/events` 交通参数，新增 `GET /api/compression?mode=`。验收清单与武汉实测见 [作业三验收清单](docs/作业三验收清单.md)。
 
 2026-11-20 作业三看板：PR #68（C 的作业三压缩输入接口 `CompressionWayIndex` / `collectCompressionProtectedNodes` / `PersistentTurnService.getCompressionState`）已由 A 评审并合入 main（`556c274`）；缺口单 #64(B 度-2 压缩) / #65(D 拥堵·事件·可达性) / #66(E 权重可视化) 已指派并附 A 的口径，A 侧跟踪单为 #69。分工与交付口径见 [作业三分工文档](docs/plans/a-sprint3-division.md)。
@@ -145,6 +147,12 @@ data/derived/wuhan-roads.json (~30MB, 不入库)
 | GET | `/api/intersections/nearest?lon=&lat=&mode=&maxDistanceM=` | 点击坐标反查**可编辑路口**(`NearestIntersectionResponse`):只在当前模态中判定、邻接节点数 ≥ 3(排除道路折点与中间节点)、按球面距离计算;超出阈值返回 404,不返回"最近但很远"的节点 |
 | GET | `/api/intersections/:nodeId/turns?mode=` | 某路口的全部转向动作(`IntersectionTurns`):`turnKind`/`angleDelta` 仅供展示,`forbidden` 为当前禁转状态,`fromOsm` 区分 OSM 导入与手动设置;`mode` 缺省 `car` |
 | PUT | `/api/intersections/:nodeId/turns?mode=` | **整体覆盖**该路口禁转集合,body `{ forbidden: [{ fromEdge, toEdge }] }`,返回 `{ ok, restrictionCount }`;写盘优先,写盘失败时旧规则不变 |
+| POST | `/api/import/osm` | OSM XML 流式导入(`Content-Type: application/xml` 或 `text/xml`,原始字节流);返回 `NetworkImportResponse`(generation、规模计数、`diagnosticCount` 与限量 `diagnostics`) |
+| POST | `/api/import/geojson` | GeoJSON `FeatureCollection` 导入;带 `gisalgo:network` 扩展时恢复共享拓扑与禁转,普通道路线各 way 独立建点并返回 `missing-topology` 诊断;返回 `NetworkImportResponse` |
+| POST | `/api/import/custom` | `gisalgo-custom` v1 JSON 导入(格式见 `docs/custom-network-v1.md`);结构非法返回 400,成功返回 `NetworkImportResponse` |
+| GET | `/api/export?format=geojson\|gisalgo-custom&includeTopology=1` | 导出当前内存路网(附已初始化模态的稳定禁转快照);GeoJSON 为 `application/geo+json`,custom 为 `application/json`;响应头 `X-Network-Generation`;禁转恢复失配返回 409 |
+| PUT / DELETE | `/api/network/nodes/:nodeId` | 创建/更新节点(body `{ lon, lat, tags?: [{ k, v }] }`)或删除节点;删除仍被道路引用的节点返回 409;返回 `NetworkEditResponse`(generation 与规模计数) |
+| PUT / DELETE | `/api/network/ways/:wayId` | 创建/更新道路(body `{ highway, name?, tags?, nds }`,`nds` 为已存在节点的整数数组且至少 2 个)或删除道路;返回 `NetworkEditResponse` |
 | GET | `/api/path` | 起终点选路:`from=lon,lat&to=lon,lat&metric=distance\|time`,服务端吸附到最近节点后跑 Dijkstra,返回 `PathResult` + 吸附坐标 + 路径折线;不可达返回 404。支持 `speedFactor`、`speedKmh=等级:限速,…`(与 `/api/stats` 同口径) |
 | GET | `/api/path?mode=car\|walk\|bike\|bus` | 同上,但走**该模态子图**并施加该模态的禁转(编辑器保存的禁转会立即改变路径);时间口径按该模态速度表换算;**不带 `mode` 时走基础图、不施加禁转**,与作业一行为一致 |
 | GET | `/api/path?modes=car,walk` | **跨模态路径**(issue #34):`modes` 是逗号分隔的**有序**模态序列(至少两个),服务端在模态子图之间按转换点换乘,返回 `segments` 分段明细(段间以 `TransferPoint.id` 相接);`transferPenaltySeconds` 单独给出换乘罚时(不计入 `distance`);与 `mode` 互斥,无可用换乘连接或不可达返回 404 |
@@ -155,9 +163,11 @@ data/derived/wuhan-roads.json (~30MB, 不入库)
 | GET | `/api/weights/traffic` | 拥堵曲线(默认 30 分钟槽 + 11 锚点)、等级敏感度与预置事件列表,供权重面板与时间轴动画对齐 |
 | GET | `/api/weights/profile` | 权重基线:默认 `WeightProfile` + 各等级默认限速表 |
 | GET | `/api/stats` | 网络统计:里程/等级分布/边长分布/通行时间/拓扑指标;支持 `metric`、`speedFactor`、`speedKmh=等级:限速,…`;结果按配置缓存 |
-| WS | `/ws` | 消息信封 `{ type, payload }`;连接即推 `hello`(有向边数),支持 `ping`/`pong` |
+| WS | `/ws` | 消息信封 `{ type, payload }`;连接即推 `hello`(有向边数),支持 `ping`/`pong`;导入/编辑/删除成功后向已连接客户端广播 `{ type: 'network-updated', payload: { generation, nodeCount, edgeCount, wayCount } }` |
 
 错误响应统一为 `{ "error": { "message": "..." } }`;契约类型见 `shared/src/index.ts`,前后端禁止重复定义。
+
+> **运行时编辑与持久化口径**:导入/编辑只替换进程内运行时,不自动覆盖 `data/derived/` 下的源文件或生成物;需要保留修改请显式调用 `/api/export`。每次成功变更先全量重建并原子替换,再把 `generation` +1,`/api/stats` 与 `/api/accessibility` 的缓存随之失效,`/api/path`、`/api/network`、`/api/health` 立即看到新路网;重建失败时旧运行时与 generation 不变。导入文件内携带的 `turns` 仅随当前文档保留并参与导出,**不会自动写入** SQLite 禁转库。
 
 > **转向边的 ID 只在所属模态内有效**:边 ID 按构边顺序生成,不同模态的准入与方向规则不同,同一路口在 `car` 与 `walk` 下的 `fromEdge`/`toEdge` 不通用。编辑器读写必须带同一个 `mode`,否则服务端返回 400。
 

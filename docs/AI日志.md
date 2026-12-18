@@ -1,5 +1,11 @@
 # AI 使用日志
 
+## 2026-12-18 A 作业四：导入/导出/编辑 REST 与运行时缓存失效（本地）
+
+| 日期 | 工具 | 用途与 Prompt 摘要 | 采纳程度 | 修改说明 | 理解自评(1–5) | 关联提交 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-18 | Claude | 用户要求“继续实现”A 侧导入导出与编辑 REST，推进 #83/#81 | 待用户审核 | 在 `shared/` 冻结导入导出与编辑契约及 WS `network-updated`；新增 `NetworkRuntime`：编辑/导入先全量重建再原子替换共享 `network/counts/pathDeps/statsInput`、清空模态缓存并递增 generation，失败不改旧状态；新增 `network-routes.ts` 实现 OSM 流式导入、GeoJSON/custom 导入、带 `X-Network-Generation` 的导出、节点/道路增改删与参数校验；`routes.ts` 按请求读取当前图并广播 `network-updated`；`index.ts` 组装可变依赖；仅隐式在内存运行，不覆盖 `data/derived/`、不自动把导入 turns 写 SQLite。为打通统计/可达性缓存失效，在 `weights/routes.ts`（D 目录）添加最小可选 `getGeneration/getTopology` 钩子（缺省行为不变，供 #84 接手）。新增 8 项路由测试；全仓 64 文件 538 项通过（1 项基准跳过）、三包 typecheck、ESLint、前端构建全绿。未改 C/E 目录，未做 E 编辑器 UI 与 #81 交付文档 | 待用户填写 | 本地未提交；feature/a-sprint4-network-api |
+
 ## 2026-12-17 C 作业四：自定义格式与禁转快照（本地）
 
 | 日期 | 工具 | 用途与 Prompt 摘要 | 采纳程度 | 修改说明 | 理解自评(1–5) | 关联提交 |

@@ -579,11 +579,58 @@ export interface HealthResponse {
   uptime: number;
 }
 
+/** 作业四：路网导入/导出与编辑契约（issue #81/#83）。 */
+export type NetworkImportFormat = 'osm' | 'geojson' | 'gisalgo-custom';
+export type NetworkExportFormat = 'geojson' | 'gisalgo-custom';
+
+/** 导入诊断条目：OSM 解析为元素级（elementType/elementId），GeoJSON 为要素级（featureIndex）。 */
+export interface NetworkImportDiagnostic {
+  code: string;
+  message?: string;
+  elementType?: 'node' | 'way' | 'relation';
+  elementId?: number;
+  featureIndex?: number;
+}
+
+/** 当前内存路网的版本与规模；编辑/导入成功后 generation 递增。 */
+export interface NetworkGenerationInfo {
+  generation: number;
+  nodeCount: number;
+  edgeCount: number;
+  wayCount: number;
+}
+
+export interface NetworkImportResponse extends NetworkGenerationInfo {
+  format: NetworkImportFormat;
+  /** 诊断总数；diagnostics 明细可能有上限（OSM 为 100 条）。 */
+  diagnosticCount: number;
+  diagnostics: NetworkImportDiagnostic[];
+}
+
+export type NetworkEditResponse = NetworkGenerationInfo;
+
+/** PUT /api/network/nodes/:nodeId 请求体；坐标为 WGS84 经纬度。 */
+export interface NodeUpsertRequest {
+  lon: number;
+  lat: number;
+  /** 可选节点标签；给出则整体替换该节点标签，缺省保持原值。 */
+  tags?: { k: string; v: string }[];
+}
+
+/** PUT /api/network/ways/:wayId 请求体；nds 为节点 ID 序列（至少 2 个且端点均存在）。 */
+export interface WayUpsertRequest {
+  highway: string;
+  name?: string;
+  tags?: Record<string, string>;
+  nds: number[];
+}
+
 /** WS 消息信封,type 为判别字段 */
 export type WSMessage =
   | { type: 'hello'; payload: { nodeCount: number; edgeCount: number; wayCount: number } }
   | { type: 'ping'; payload: { t: number } }
-  | { type: 'pong'; payload: { t: number } };
+  | { type: 'pong'; payload: { t: number } }
+  | { type: 'network-updated'; payload: NetworkGenerationInfo };
 
 /** highway 等级 → RGBA(0-255),深色底图配色 */
 export const HIGHWAY_COLORS: Record<string, [number, number, number, number]> = {
