@@ -27,6 +27,14 @@
 - 回放面板接管期间隐藏选路卡的静态整条路径，关闭回放后恢复；起终点标记压在回放图层上方。服务端轨迹上限（steps 与 frontiers 采样）在界面中如实标注为采样轨迹。
 - 删除 A* 求解演示的说明小字，以及交通模式条中“路径与统计暂按全量基础路网口径”的提示及其样式。
 - 新增 10 项前端单测（帧模型、边几何映射、面板交互、选路联动）；堆叠于 PR #79 后全仓 62 文件 511 项通过（1 项基准跳过），三包 typecheck、ESLint、前端生产构建全绿。真实武汉页面验证了 A* 选路、三态回放、暂停/倍速/拖动、关闭恢复静态路径与 Dijkstra/A* 切换。
+### Added(作业三 E 侧:权重时段可视化闭环,issue #66)
+
+- 新增 `web/src/map/traffic-model.ts` / `traffic-api.ts`：消费 D 的 `GET /api/weights/traffic`，复用 30 分钟时间槽、曲线中点插值、等级敏感度与事件（closure/incident、activeHours）口径；删除拥堵 mock 数据，按拥堵/车速着色都改为真实时间槽换算。
+- `road-color-control.ts` 在“按拥堵”模式增加 0–24h 时段回放：rAF 驱动、播放/暂停、0.5×/1×/2×/4× 倍速、进度条拖动，每 30 分钟槽更新路网颜色；权重面板的时段模拟状态会同步到该回放控件。
+- `road-color-model.ts` / `roads-layer.ts`：车速、拥堵着色随拥堵系数、事件和小时变化，`updateTriggers` 在权重/时段变化时强制重算颜色；关闭拥堵或事件时回到无交通基线。
+- `main.ts`：把权重面板的时段状态传给 `fetchStats`（hour/congestion/events），并经统一 `api-client.fetchPath` 透传到 `/api/path`（#93 收编后原临时 `traffic-path-request.ts` 已删除）；回放中只刷新颜色，暂停或拖动后重算统计与当前路径，切到拥堵模式时以当前时段做可视化预览。
+- 新增 11 项前端单测（时间槽/事件计算、接口消费、颜色模型、回放控件、路径参数透传）；全仓 62 文件 512 项通过（1 项基准跳过），三包 typecheck、ESLint、前端生产构建全绿。真实武汉页面验证早高峰红色、夜间 02:00 绿色，播放/暂停、倍速、拖动及权重面板 12:00 同步，无控制台错误。
+- 时段参数边界已由 A 的 issue #93 收编：`api-client.PathWeightParams` 支持 `hour/congestion/events`（PR #94），`traffic-api.ts` 改为调用 `api-client.fetchTrafficProfile`，原临时 `traffic-path-request.ts` 及其测试已删除。
 
 ### Added(作业三 · 权重着色、地图主题与转换点显示)
 

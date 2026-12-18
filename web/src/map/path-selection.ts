@@ -19,6 +19,7 @@ import type { PathSegment, SearchTrace, TravelMode } from '@gisalgo/shared';
 import { fetchPath } from '../api-client.js';
 import { travelModeLabel, type DisplayMode } from './mode-control-model.js';
 import { resolvePathMode } from './path-mode.js';
+import type { TrafficQueryOptions } from './traffic-model.js';
 import {
   addModeToSequence,
   buildCrossModalDrawData,
@@ -75,6 +76,8 @@ export interface PathSelectionOptions {
   onSearchTraceChange?: (
     result: { trace: SearchTrace; coordinates: [number, number][] } | null,
   ) => void;
+  /** 读取时段模拟参数；启用后透传 hour/congestion/events 到 /api/path。 */
+  getTrafficParams?: () => TrafficQueryOptions;
 }
 
 const START_COLOR: [number, number, number, number] = [127, 214, 160, 255];
@@ -119,8 +122,15 @@ function formatCost(value: number, metric: Metric): string {
 }
 
 export function createPathSelection(options: PathSelectionOptions): PathSelectionHandle {
-  const { map, onLayersChange, onActiveChange, getMode, getWeightParams, onSearchTraceChange } =
-    options;
+  const {
+    map,
+    onLayersChange,
+    onActiveChange,
+    getMode,
+    getWeightParams,
+    getTrafficParams,
+    onSearchTraceChange,
+  } = options;
 
   let active = false;
   let metric: Metric = 'time';
@@ -457,25 +467,24 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
     onSearchTraceChange?.(null);
     updateStatus(replayRequested ? '正在执行 A* 并采样轨迹…' : '正在计算路径…', 'pending');
 
-    const result =
-      run === undefined
-        ? await fetchPath(
-            start,
-            end,
-            requestedMetric,
-            requestedMode,
-            requestedModes,
-            getWeightParams?.(),
-          )
-        : await fetchPath(
-            start,
-            end,
-            requestedMetric,
-            requestedMode,
-            requestedModes,
-            getWeightParams?.(),
-            run,
-          );
+    const traffic = getTrafficParams?.();
+    const trafficParams =
+      traffic?.hour === undefined
+        ? undefined
+        : {
+            hour: traffic.hour,
+            ...(traffic.congestionOff === true ? { congestion: false } : {}),
+            ...(traffic.eventsOff === true ? { events: false } : {}),
+          };
+    const result = await fetchPath(
+      start,
+      end,
+      requestedMetric,
+      requestedMode,
+      requestedModes,
+      { ...getWeightParams?.(), ...trafficParams },
+      run,
+    );
     if (token !== requestToken) return; // 期间被清除或重算覆盖
 
     if (!result.ok) {

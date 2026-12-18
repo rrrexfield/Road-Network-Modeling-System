@@ -96,6 +96,67 @@
   font-size: 9px;
 }
 
+.road-color-control__playback {
+  display: grid;
+  gap: 5px;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.road-color-control__playback[hidden] {
+  display: none;
+}
+
+.road-color-control__playback-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.road-color-control__playback-title {
+  color: #f2c66d;
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.road-color-control__time {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: #9aa4b2;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.road-color-control__play {
+  min-height: 22px;
+  padding: 2px 8px;
+  font-size: 9.5px;
+}
+
+.road-color-control__timeline {
+  width: 100%;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--ui-gold);
+}
+
+.road-color-control__speeds {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.road-color-control__speed {
+  min-height: 20px;
+  padding: 1px 4px;
+  font-size: 9px;
+}
+
 .road-color-control__note {
   margin: 5px 0 0;
   line-height: 1.4;

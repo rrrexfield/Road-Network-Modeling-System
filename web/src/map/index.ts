@@ -11,6 +11,8 @@ export * from './road-color-model';
 export * from './road-color-control';
 export * from './performance-monitor';
 export * from './performance-status';
+export * from './traffic-model';
+export * from './traffic-api';
 export * from './theme-model';
 export * from './theme-control';
 export * from './transfer-points-layer';

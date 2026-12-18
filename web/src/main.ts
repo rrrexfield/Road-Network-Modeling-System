@@ -37,6 +37,7 @@ import {
   createTransferPointOverlay,
   createTransferPointsLayers,
   createThemeControl,
+  fetchTrafficProfile,
   isBasemapReachable,
   loadBasemapStyle,
   queryRoadViewport,
@@ -47,6 +48,7 @@ import {
   transportationLayerIds,
   travelModeLabel,
   unwrapRoadFeature,
+  toTrafficQueryOptions,
   type DisplayMode,
   type MapTheme,
   type PathSelectionHandle,
@@ -55,6 +57,9 @@ import {
   type RoadRenderItem,
   type RoadRenderModel,
   type RoadViewportResult,
+  type RoadTrafficContext,
+  type TrafficProfileResponse,
+  type TrafficSelectionState,
 } from './map/index.js';
 import {
   createStatsPanel,
@@ -96,6 +101,44 @@ let weightProfile: WeightProfile = {
   speedFactor: 1,
   speedOverridesKmh: {},
 };
+/** D 的 /api/weights/traffic 时间槽与事件场景；未取到时按无交通基线着色。 */
+let trafficData: TrafficProfileResponse | null = null;
+/** 与权重面板时段模拟同步的当前时段状态。 */
+let trafficState: TrafficSelectionState = {
+  hourEnabled: false,
+  hourOfDay: 8.5,
+  congestionEnabled: true,
+  eventsEnabled: true,
+};
+let syncTrafficControl: ((state: TrafficSelectionState) => void) | null = null;
+let refreshTrafficStats: (() => void) | null = null;
+let trafficRecomputeTimer: number | undefined;
+
+function currentRoadTrafficContext(mode: RoadColorMode): RoadTrafficContext {
+  return {
+    profile: trafficData?.congestion ?? null,
+    events: trafficData?.events ?? [],
+    hourOfDay: trafficState.hourOfDay,
+    congestionEnabled: trafficState.congestionEnabled,
+    eventsEnabled: trafficState.eventsEnabled,
+    // 切换到“按拥堵”时先用当前时段做可视化预览；时段回放/统计/路径仍由 hourEnabled 控制。
+    enabled: trafficState.hourEnabled || mode === 'congestion',
+  };
+}
+
+function currentRoadColorUpdateKey(mode: RoadColorMode): string {
+  return [
+    mode,
+    weightProfile.speedFactor,
+    JSON.stringify(weightProfile.speedOverridesKmh),
+    JSON.stringify(roadSpeedTable),
+    trafficState.hourEnabled ? trafficState.hourOfDay : 'off',
+    trafficState.congestionEnabled ? 'c1' : 'c0',
+    trafficState.eventsEnabled ? 'e1' : 'e0',
+    trafficData?.congestion.slotMinutes ?? 0,
+    trafficData?.events.length ?? 0,
+  ].join('|');
+}
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -170,14 +213,17 @@ async function initStatsPanel(): Promise<void> {
 
   // 权重配置面板(issue #45):与统计面板并列,可独立收起。
   const weightPanel = createWeightPanel({
-    onChange: (profile) => {
+    onChange: (profile, traffic) => {
       weightProfile = { ...weightProfile, ...profile };
+      trafficState = traffic ? { ...traffic } : { ...trafficState, hourEnabled: false };
+      syncTrafficControl?.(trafficState);
       refreshRoadLayer?.();
       void refreshStats(statsPanel, weightPanel);
       // 权重参数影响"用时最短"口径的路径,配置变化后重算当前路径。
       pathSelection?.recompute();
     },
   });
+  refreshTrafficStats = () => void refreshStats(statsPanel, weightPanel);
   host.append(createCollapsibleSection('权重配置', weightPanel.element, true).element);
 
   const profileResponse = await fetchWeightProfile();
@@ -207,6 +253,7 @@ async function refreshStats(
         metric: weightProfile.metric,
         speedFactor: weightProfile.speedFactor,
         speedOverridesKmh: weightProfile.speedOverridesKmh,
+        ...toTrafficQueryOptions(trafficState),
       }),
     );
   } catch {
@@ -393,10 +440,12 @@ async function main(): Promise<void> {
         ? null
         : createRoadsLayerFromView(roadViewport.items, roadViewport.lod, {
             colorMode: roadColorMode,
+            colorUpdateKey: currentRoadColorUpdateKey(roadColorMode),
             speedContext: {
               speedFactor: weightProfile.speedFactor,
               speedOverridesKmh: weightProfile.speedOverridesKmh,
               speedTable: roadSpeedTable,
+              traffic: currentRoadTrafficContext(roadColorMode),
             },
           });
     refreshLayers();
@@ -436,10 +485,35 @@ async function main(): Promise<void> {
 
   const roadColorControl = createRoadColorControl({
     initialMode: roadColorMode,
+    initialTrafficHour: trafficState.hourOfDay,
+    onTrafficHourChange: (hour, playing) => {
+      trafficState = { ...trafficState, hourEnabled: true, hourOfDay: hour };
+      refreshRoadLayer?.();
+      if (playing) return;
+      if (trafficRecomputeTimer !== undefined) window.clearTimeout(trafficRecomputeTimer);
+      trafficRecomputeTimer = window.setTimeout(() => {
+        trafficRecomputeTimer = undefined;
+        refreshTrafficStats?.();
+        pathSelection?.recompute();
+      }, 180);
+    },
     onChange: (mode) => {
       roadColorMode = mode;
+      document.documentElement.dataset.roadColorMode = mode;
       rebuildRoadsLayer();
     },
+  });
+  document.documentElement.dataset.roadColorMode = roadColorMode;
+  syncTrafficControl = (state) =>
+    roadColorControl.setTrafficHour(state.hourOfDay, state.hourEnabled);
+  window.addEventListener('beforeunload', () => roadColorControl.dispose(), { once: true });
+  void fetchTrafficProfile().then((data) => {
+    trafficData = data;
+    roadColorControl.setTrafficStatus(
+      data === null ? 'unavailable' : 'ready',
+      data?.congestion.slotMinutes,
+    );
+    refreshRoadLayer?.();
   });
 
   // 左栏堆叠容器:选路卡与转向编辑器纵向排布。
@@ -504,6 +578,7 @@ async function main(): Promise<void> {
       speedOverridesKmh: weightProfile.speedOverridesKmh,
     }),
     onSearchTraceChange: handleSearchTraceChange,
+    getTrafficParams: () => toTrafficQueryOptions(trafficState),
   });
 
   turnEditor = createTurnEditor({

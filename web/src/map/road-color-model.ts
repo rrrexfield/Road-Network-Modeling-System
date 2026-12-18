@@ -1,4 +1,9 @@
 import { highwayColor, type RoadFeature } from '@gisalgo/shared';
+import {
+  buildTrafficEventLookup,
+  congestionFactorAtHour,
+  type RoadTrafficContext,
+} from './traffic-model.js';
 
 export type RoadColorMode = 'highway' | 'speed' | 'congestion';
 export type RoadColor = [number, number, number, number];
@@ -7,6 +12,7 @@ export interface RoadColorSpeedContext {
   speedFactor?: number;
   speedOverridesKmh?: Readonly<Record<string, number>>;
   speedTable?: Readonly<Record<string, number>>;
+  traffic?: RoadTrafficContext | null;
 }
 
 export interface RoadColorLegendItem {
@@ -28,27 +34,6 @@ const FALLBACK_SPEED_KMH: Readonly<Record<string, number>> = {
   path: 5,
   cycleway: 15,
   steps: 3,
-};
-
-/**
- * 首版拥堵表达使用确定性 mock 数据，只用于颜色模型联调。
- * 接入 D 的 /api/weights/traffic 后替换这一层，不把它当作实时交通结果。
- */
-const MOCK_CONGESTION_FACTOR: Readonly<Record<string, number>> = {
-  motorway: 0.9,
-  motorway_link: 0.95,
-  trunk: 1.25,
-  trunk_link: 1.2,
-  primary: 1.85,
-  primary_link: 1.7,
-  secondary: 1.45,
-  secondary_link: 1.35,
-  tertiary: 1.2,
-  tertiary_link: 1.15,
-  residential: 0.9,
-  unclassified: 0.9,
-  living_street: 0.8,
-  service: 0.7,
 };
 
 // 车速表达:绿 > 黄 > 红的饱和度/不透明度，与拥堵表达的强调方向相反。
@@ -98,10 +83,6 @@ function baseSpeedKmh(highway: string, context: RoadColorSpeedContext): number {
   );
 }
 
-export function mockCongestionFactor(highway: string): number {
-  return MOCK_CONGESTION_FACTOR[highway] ?? 0.85;
-}
-
 /** 当前权重配置下的车速，单位 km/h。 */
 export function roadSpeedKmh(feature: RoadFeature, context: RoadColorSpeedContext): number {
   return baseSpeedKmh(feature.properties.highway, context) * positive(context.speedFactor, 1);
@@ -136,17 +117,47 @@ export function createRoadColorResolver(
   mode: RoadColorMode,
   context: RoadColorSpeedContext = {},
 ): (feature: RoadFeature) => RoadColor {
+  const traffic = context.traffic ?? null;
+  const events =
+    traffic?.enabled && traffic.eventsEnabled
+      ? buildTrafficEventLookup(traffic.events, traffic.hourOfDay)
+      : null;
   const cache = new Map<string, RoadColor>();
   return (feature) => {
     const highway = feature.properties.highway;
-    const key = `${mode}:${highway}`;
+    if (mode === 'highway') return highwayColor(highway);
+    const event = events?.get(feature.properties.id);
+    const key =
+      event === undefined
+        ? `${mode}:${highway}`
+        : `${mode}:${highway}:${event.closure ? 'closure' : event.speedFactor}`;
     const cached = cache.get(key);
     if (cached !== undefined) return cached;
 
+    const baseSpeed = baseSpeedKmh(highway, context) * positive(context.speedFactor, 1);
     let color: RoadColor;
-    if (mode === 'highway') color = highwayColor(highway);
-    else if (mode === 'speed') color = speedColor(roadSecondsPerKm(feature, context));
-    else color = congestionColor(mockCongestionFactor(highway));
+    if (!traffic?.enabled) {
+      color =
+        mode === 'speed'
+          ? speedColor(baseSpeed > 0 ? 3600 / baseSpeed : Number.POSITIVE_INFINITY)
+          : congestionColor(1);
+    } else if (event?.closure) {
+      color = mode === 'speed' ? SPEED_BAD : CONGESTION_BAD;
+    } else {
+      let slowdown =
+        traffic.congestionEnabled && traffic.profile !== null
+          ? congestionFactorAtHour(traffic.profile, traffic.hourOfDay, highway)
+          : 1;
+      if (traffic.eventsEnabled && event !== undefined) {
+        slowdown /= event.speedFactor;
+      }
+      if (mode === 'speed') {
+        const effectiveSpeed = slowdown > 0 ? baseSpeed / slowdown : baseSpeed;
+        color = speedColor(effectiveSpeed > 0 ? 3600 / effectiveSpeed : Number.POSITIVE_INFINITY);
+      } else {
+        color = congestionColor(slowdown);
+      }
+    }
 
     cache.set(key, color);
     return color;

@@ -21,6 +21,8 @@ import {
 export interface RoadLayerOptions {
   colorMode?: RoadColorMode;
   speedContext?: RoadColorSpeedContext;
+  /** 权重/时段变化键；变化时强制 deck.gl 重算 getColor 属性。 */
+  colorUpdateKey?: string;
 }
 
 /** 以已裁剪的 Way 子集和指定 LOD 创建图层；颜色/权重变化复用同一批几何。 */
@@ -43,7 +45,7 @@ export function createRoadsLayerFromView(
     pickable: true,
     updateTriggers: {
       getPath: [lod],
-      getColor: [options.colorMode ?? 'highway'],
+      getColor: [options.colorMode ?? 'highway', options.colorUpdateKey ?? ''],
     },
   });
 }
