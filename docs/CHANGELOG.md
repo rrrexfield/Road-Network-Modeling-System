@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Added(作业四 A 侧:api-client 收编时段参数与交通配置读取,issue #93)
+
+- `web/src/api-client.ts` 的 `PathWeightParams` 增加可选时段参数:`hour`(0–24,给出即下发 `hour`)、`congestion`(显式 `false` 下发 `congestion=off`)、`events`(显式 `false` 下发 `events=off`);`buildPathQuery` / `fetchPath` 自动透传,不传时段参数时请求形状与既有行为完全一致。`PathRunOptions`(PR #90)仍为末尾可选参数,互不干扰。
+- 新增 `fetchTrafficProfile(): Promise<TrafficProfileResponse>` 封装 `GET /api/weights/traffic`,复用 `retryWhenServerNotReady` 与 `ApiHttpError` 错误口径(网络失败重试、服务端已应答错误抛 `ApiHttpError` 并带服务端消息);`TrafficProfileResponse` 由前端本地定义并复用 shared 已冻结的 `CongestionProfile` / `TrafficEvent`,不新增 shared/server 契约。
+- `web/src/api-client.test.ts` 补充 7 项:查询串构造(缺省不下发、`hour=0`、仅显式 `false` 下发 `off`)、`fetchPath` 透传、`fetchTrafficProfile` 成功响应、`ApiHttpError` 不重试与错误体不可解析兜底。
 ### Added(作业四 E 侧:大规模路网渲染 LOD 与性能采样,issue #85)
 
 - 新增 `web/src/map/road-lod.ts`：按 Way 端点建立共享端点索引，在共享端点处分链，仅压缩链内普通度-2 折点的 Douglas-Peucker LOD；`zoom ≥ 13.5` 全量、`11.5–13.5` 6m 容差、`< 11.5` 24m 容差；视口四周扩张 35% 缓冲后按 Way 包围盒裁剪，避免拖出视口边缘闪空。
