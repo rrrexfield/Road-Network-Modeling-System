@@ -8,6 +8,8 @@
 
 ## 历史记录
 
+2026-12-18 A 集成补记（Claude）：将 main 合入 #90/#91/#92 分支并解决文档冲突；在 #92 分支完成 #93 收编——`path-selection.ts` 直接经 `api-client.fetchPath` 透传 `hour/congestion/events`，删除 `traffic-path-request.ts` 及其测试，`traffic-api.ts` 改调 `api-client.fetchTrafficProfile` 并适配测试；合并后全仓 73 文件 566 项通过、1 项跳过，三包 typecheck、ESLint、前端构建全绿。
+
 2026-12-18 PR调整补记（Codex，C）：用户授权继续，A在#89确认#88已合入main并要求rebase/改base/取消draft。对齐2d501dc，保留CHANGELOG双方新增条目解决唯一冲突；代码无冲突；对齐后全仓530项通过、1项跳过，三包typecheck与ESLint通过，不重复运行武汉性能验收。关联本次提交及PR #89；理解自评待用户填写。
 
 2026-12-18 实测与提交整理（Codex，C）：用户授权继续，读取本机武汉派生数据前5000条道路和全部引用节点进行一次规模验收。真实53,131节点，XML由该子集重编码，无大文件副本；自定义/带拓扑GeoJSON深比较一致，重建264.58ms。1条汽车关系17464693缺边对，针对性查询后保留原诊断，不伪造恢复。脚本与测量边界入文档；typecheck/ESLint通过。只读确认PR #88仍开放，准备本地提交与PR草稿，未发布GitHub评论或本批PR。理解自评待用户填写；关联提交：本次提交（feature/custom-network-format，无AI署名）。
