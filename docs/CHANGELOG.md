@@ -13,6 +13,22 @@
 - 增加公制比例尺，作为底部状态条子项排在“底图 · 当前主题”徽标右侧；移除易被遮挡的 MapLibre 缩放/指北控件。
 - 禁止掉头改为标记目标 Way 穿过路口的两侧道路臂，不绘制容易漂移的箭头。
 
+### Added(C 作业四：编辑重建与禁转匹配，#83)
+
+- 补武汉真实子集一次性性能验收及可复现脚本：53,131节点/5,000道路，base+car重建264.58ms；完整进程最大RSS343.89MiB包含准备与前序步骤。1条汽车关系missing-edge-pair明确记录，见`docs/sprint4-wuhan-benchmark.md`。
+
+- io 公开 `rebuildNetworkTopology`，复用现有完整构图与模式/节点准入，清除旧 meta/GeoJSON；仅显式构建请求模式。
+- 提取 `TurnRestrictionStore.match`，文件与 SQLite 共用稳定段/严格坐标匹配，返回按模式的新边对与三类失配；显式清空不回退 OSM，无人工快照时重新导入当前关系。
+- 7 项固定夹具测试，与已有存储/服务组合 19 项通过；A 接线边界见 `docs/network-rebuild.md`。未安装运行时、未写 SQLite 或 HTTP。
+
+### Added(C 作业四：自定义 JSON 与稳定禁转导出，#83)
+
+- 新增 `importGeoJson`/`exportGeoJson`：RFC7946 道路线交换，可选 `gisalgo:network` 保留拓扑数据；普通线不推断跨道路连接，扩展与线不一致拒绝恢复旧拓扑。6 项 GeoJSON 测试通过，限制见 `docs/geojson-network.md`。
+
+- io 新增版本化 `gisalgo-custom` v1 导入/导出，保留节点、道路、标签、关系、设施来源、数据警告和按模式禁转快照，拒绝结构错误；meta/geojson 缓存由加载时重建。
+- `PersistentTurnService.getStableSnapshot()` 复用 SQLite 稳定道路段编码，不存易变 edgeId，区分未人工保存与显式清空；恢复失配不输出不完整快照。未改数据库表结构，尚未接文件禁转重建或 HTTP。
+- 20 项相关测试、三包类型检查与 ESLint 验证；格式与边界见 `docs/custom-network-v1.md`。
+
 ### Added(作业四 A 侧:A* 搜索回放接线,issue #81/#82)
 
 - `shared/src/index.ts` 冻结 `SearchTraceStep`、`SearchTraceFrontierEntry`、`SearchTraceFrontierSnapshot`、`SearchTrace`,并在 `PathResponse` 增加可选 `trace`(非破坏性);graph 模块的 `AStarTrace.path` 在 API 层映射为 `finalPath`。

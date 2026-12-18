@@ -1,4 +1,5 @@
-import type { NetworkMeta, RoadFeature, RoadFeatureCollection } from '@gisalgo/shared';
+import type { NetworkMeta, RoadFeature, RoadFeatureCollection, TravelMode } from '@gisalgo/shared';
+import type { StableTurnRecord } from './turn-restriction-store.js';
 import type { LoadedNetwork, LoadedWay } from './loader.js';
 import type { OsmRelation } from './osm-relations.js';
 import type { TransferPointData } from './transfer-points.js';
@@ -13,6 +14,8 @@ export interface NetworkDocument {
   geojson?: RoadFeatureCollection;
   transferPoints?: TransferPointData;
   dataWarnings?: string[];
+  /** 各模式当前规则；saved=true且records为空表示用户明确清空。 */
+  turns?: Partial<Record<TravelMode, { saved: boolean; records: StableTurnRecord[] }>>;
 }
 
 /** 共享只读数据引用，无文件IO。编辑时请创建新document并丢弃旧meta/geojson缓存。 */

@@ -1,6 +1,6 @@
 # C作业四：导入导出与编辑重建
 
-2026-12-08启动，2026-12-17更新；关联#83。A已确认接口主线。分支feature/osm-xml-core，第一批已完成本地实现，尚未提交或接REST。
+2026-12-08启动，2026-12-17更新；关联#83。A已确认接口主线。第一批feature/osm-xml-core已提交PR #88待审；第二批feature/custom-network-format本地进行中，尚未接REST。
 
 ## 已完成
 
@@ -30,8 +30,22 @@ const loaded = toLoadedNetwork(result.network);
 // A先处理result诊断，再原子替换运行时；C不修改全局状态或写入用户文件。
 ```
 
-第一批还未定义StableTurnRecord，因为人工禁转导出与恢复属于后两批；不将LoadedNetwork本来没有的人工规则宣称为已保留。旧LoadedNetwork的transferPoints与dataWarnings会保留。
+第一批不含人工禁转导出。第二批已定义StableTurnRecord和可选NetworkDocument.turns，PersistentTurnService.getStableSnapshot导出当前规则与saved状态；不将LoadedNetwork本来没有的人工规则宣称为自动保留，调用方需显式取得各模式快照。旧LoadedNetwork的transferPoints与dataWarnings会保留。
+
+## 第二批本地进展
+
+完成importCustomNetwork/exportCustomNetwork及版本化格式，保留业务字段与按模式的稳定禁转，用户明确清空不会与未保存混淆。复用SQLite已有稳定段编码和校验，不改变表结构。结构错误抛错；缺节点等拓扑问题仍交给构图诊断。返回独立副本，剔除可重建meta/geojson缓存。20项相关测试通过，覆盖JSON往返、来源与标签、稳定禁转、清空重启、恢复失配拒绝导出及损坏输入；三包typecheck与ESLint通过。格式与使用方式见[自定义格式说明](../custom-network-v1.md)。
 
 ## 后续
 
-GeoJSON/版本化自定义格式往返、稳定人工禁转导出、编辑重建及HTTP/缓存/WS接线仍未完成，不把第一批视作整个#83交付。A可先按上述公开入口接XML导入，后两批沿A已确认的方案继续。
+编辑重建本地已完成：io公开rebuildNetworkTopology，返回loaded/base/modal/turns；默认只构建base，按显式模式重新过滤节点权限，旧meta/geojson重新生成。saved=true的规则复用SQLite纯匹配，失配按模式返回输入ordinal与三类原因；saved=false从当前OSM关系导入。接口与A发布前检查说明见[重建文档](../network-rebuild.md)。
+
+GeoJSON本地已完成：io公开importGeoJson/exportGeoJson，普通LineString无共享节点时按way独立建点并诊断；可选gisalgo:network扩展复用自定义格式，恢复原始业务数据并校验与标准线的一致性，避免旧扩展掩盖几何编辑。6项针对性测试通过；调用、内存代价和限制见[GeoJSON说明](../geojson-network.md)。
+
+当前第二批全仓验证：60文件通过、1文件跳过，515项通过、1项跳过；三包typecheck、ESLint通过。测试临时文件放D盘，未生成或提交大数据文件。
+
+2026-12-18重建后验证：61文件通过、1文件跳过，522项通过、1项跳过；三包typecheck、ESLint通过。7项新测试核对具体方向/节点/禁转、模式过滤和编辑后的全量构图一致性。
+
+武汉真实子集证据已完成，见[性能记录](../sprint4-wuhan-benchmark.md)：53,131节点/5,000道路，base+car重建264.58ms。1条汽车关系missing-edge-pair如实记录。复现脚本在server/src/io/sprint4-benchmark.ts；单次进程内存含准备/前序阶段，不冒充独立峰值。
+
+C本批格式与重建实现、文档和验证已发布PR #89。2026-12-18首批PR #88已合入main（2d501dc），按A要求将#89对齐main并转正式评审；rebase仅CHANGELOG新增条目冲突，保留双方记录。HTTP/运行时安装/缓存/WS接线仍由A完成，不将本地实现视作整个#83已上线。
