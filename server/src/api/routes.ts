@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import type {
   CompressionReportResponse,
   HealthResponse,
+  NetworkGenerationInfo,
   PathResponse,
   PathResult,
   TrafficEvent,
@@ -42,6 +43,10 @@ import {
 import { registerModalRoutes, parseMode } from './modal-routes.js';
 import { findMultimodalPath, parseModeSequence, snapToNode } from './multimodal-path.js';
 import { type CompressionView, type ModalRuntimeRegistry } from './modal-runtime.js';
+import { registerNetworkRoutes } from './network-routes.js';
+import type { NetworkRuntime } from './network-runtime.js';
+
+export { createNetworkRuntime } from './network-runtime.js';
 
 interface WsLike {
   send(data: string): void;
@@ -202,6 +207,7 @@ export async function registerRoutes(
   counts: NetworkCounts,
   pathDeps?: PathDeps,
   modal?: ModalRuntimeRegistry,
+  networkRuntime?: NetworkRuntime,
 ): Promise<void> {
   // 统一错误形状:契约规定错误响应为 { error: { message } }
   app.setErrorHandler((error, request, reply) => {
@@ -249,9 +255,10 @@ export async function registerRoutes(
   });
 
   if (pathDeps !== undefined) {
-    const { graph: baseGraph, wayHighway: baseWayHighway } = pathDeps;
-
     app.get('/api/path', (request, reply) => {
+      // 每次请求读取当前图引用：编辑/导入会就地替换 pathDeps.graph / wayHighway。
+      const baseGraph = pathDeps.graph;
+      const baseWayHighway = pathDeps.wayHighway;
       const query = request.query as {
         from?: string;
         to?: string;
@@ -557,10 +564,32 @@ export async function registerRoutes(
     await registerModalRoutes(app, modal);
   }
 
+  const wsClients = new Set<WsLike>();
+  const broadcastNetworkUpdate = (info: NetworkGenerationInfo): void => {
+    if (wsClients.size === 0) return;
+    const message: WSMessage = { type: 'network-updated', payload: info };
+    const data = JSON.stringify(message);
+    for (const client of wsClients) {
+      try {
+        client.send(data);
+      } catch {
+        wsClients.delete(client);
+      }
+    }
+  };
+  if (networkRuntime !== undefined) {
+    // 作业四(issue #81/#83):导入/导出与在线编辑;变更后推送 WS `network-updated`。
+    await registerNetworkRoutes(app, networkRuntime, broadcastNetworkUpdate);
+  }
+
   app.get('/ws', { websocket: true }, (connection) => {
     // @fastify/websocket v11 直接传入 WebSocket;v10 为 SocketStream 包装,此处兼容两种形态
     const ws: WsLike =
       (connection as unknown as { socket?: WsLike }).socket ?? (connection as unknown as WsLike);
+    wsClients.add(ws);
+    ws.on('close', () => {
+      wsClients.delete(ws);
+    });
 
     const hello: WSMessage = {
       type: 'hello',

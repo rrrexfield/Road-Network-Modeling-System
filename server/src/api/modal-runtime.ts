@@ -233,10 +233,23 @@ export class ModalRuntimeRegistry {
   private readonly capacity: number;
 
   constructor(
-    private readonly network: LoadedNetwork,
+    private network: LoadedNetwork,
     private readonly options: ModalRuntimeOptions,
   ) {
     this.capacity = Math.max(1, options.capacity ?? 1);
+  }
+
+  /**
+   * 路网编辑/导入后替换底层输入并清空所有运行时与序列化缓存(作业四,issue #81)。
+   *
+   * 保持注册表实例身份不变,使已注册的路由与 B 持有的活跃注册表同步看到新路网;
+   * 旧模态运行时与压缩图缓存随引用释放,下次访问按新拓扑重建并重新从 SQLite 恢复禁转。
+   */
+  replace(network: LoadedNetwork): void {
+    this.network = network;
+    this.runtimeCache.clear();
+    this.features.clear();
+    this.transferLinkCache.clear();
   }
 
   /** 派生数据是否包含 Sprint2 字段。 */
@@ -266,6 +279,14 @@ export class ModalRuntimeRegistry {
       this.runtimeCache.delete(oldest.value);
     }
     return built;
+  }
+
+  /**
+   * 已初始化(驻留在缓存中)的模态运行时;未初始化返回 undefined。
+   * 供导出稳定禁转快照等场景只读取已加载模式,避免为了导出触发全部模态构图。
+   */
+  cachedRuntime(mode: TravelMode): ModalRuntime | undefined {
+    return this.runtimeCache.get(mode);
   }
 
   /**
