@@ -222,12 +222,30 @@ body {
 #hud-status {
   position: absolute;
   left: 16px;
+  right: 16px;
   bottom: 16px;
   z-index: 10;
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+#hud-status > .chip {
+  flex: 0 0 auto;
+}
+
+#chip-performance {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.performance-chip__text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 右侧分析面板:避开右上导航控件与右下 attribution,各分区独立滚动 */
@@ -455,6 +473,17 @@ body {
   }
 }
 
+/* 拥堵回放控件更高，展开时给右侧分析面板让出底部空间。 */
+:root[data-road-color-mode='congestion'] #side-panels {
+  bottom: 284px;
+}
+
+@media (max-width: 900px) {
+  :root[data-road-color-mode='congestion'] #side-panels {
+    bottom: 300px;
+  }
+}
+
 .chip {
   display: inline-flex;
   align-items: center;
@@ -495,24 +524,46 @@ body {
   color: var(--ui-wait);
 }
 
-/* 比例尺：作为底部状态条子项，紧跟“底图 · 当前主题”徽标。 */
+/* 比例尺：独立一行，位于交通模式右侧、最下方指标条上方。 */
+#map-scale {
+  position: absolute;
+  left: 364px;
+  bottom: 58px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
 .maplibregl-ctrl-scale {
-  padding: 2px 5px;
+  padding: 3px 7px;
   color: var(--ui-text);
   background: var(--ui-panel);
   border: 1px solid var(--ui-border);
-  border-top: 0;
-  border-radius: 0 0 var(--ui-radius-sm) var(--ui-radius-sm);
-  box-shadow: var(--ui-shadow);
+  border-radius: var(--ui-radius-sm);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   font-size: 10px;
   line-height: 1.25;
 }
 
-#hud-status .maplibregl-ctrl-scale {
+#map-scale .maplibregl-ctrl-scale {
   margin: 0;
   flex: 0 0 auto;
+}
+
+@media (max-width: 900px) {
+  #map-scale {
+    bottom: 110px;
+  }
+}
+
+@media (max-width: 600px) {
+  #map-scale {
+    left: 16px;
+    bottom: 232px;
+  }
 }
 
 /* MapLibre 控件贴合整体深色玻璃风格。 */

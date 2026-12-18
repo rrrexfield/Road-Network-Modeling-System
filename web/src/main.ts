@@ -8,6 +8,7 @@ import type {
   NetworkStats,
   RoadFeature,
   RoadFeatureCollection,
+  SearchTrace,
   TransferPoint,
   WeightProfile,
   WSMessage,
@@ -26,24 +27,39 @@ import {
   MAP_THEME_STYLE_URLS,
   WUHAN_CENTER,
   WUHAN_ZOOM,
+  buildRoadRenderModel,
+  createPerformanceMonitor,
+  createPerformanceStatus,
   createRoadColorControl,
   createModeControl,
   createPathSelection,
-  createRoadsLayer,
+  createRoadsLayerFromView,
   createTransferPointOverlay,
   createTransferPointsLayers,
   createThemeControl,
+  fetchTrafficProfile,
   isBasemapReachable,
   loadBasemapStyle,
+  queryRoadViewport,
   readStoredMapTheme,
   shouldShowTransferLabels,
   storeMapTheme,
+  subscribePerformanceSnapshots,
   transportationLayerIds,
   travelModeLabel,
+  unwrapRoadFeature,
+  toTrafficQueryOptions,
   type DisplayMode,
   type MapTheme,
   type PathSelectionHandle,
+  type RoadBounds,
   type RoadColorMode,
+  type RoadRenderItem,
+  type RoadRenderModel,
+  type RoadViewportResult,
+  type RoadTrafficContext,
+  type TrafficProfileResponse,
+  type TrafficSelectionState,
 } from './map/index.js';
 import {
   createStatsPanel,
@@ -58,9 +74,16 @@ import {
   createTurnRestrictionLayers,
   type TurnEditorHandle,
 } from './panels/editor/index.js';
+import {
+  buildSearchTraceGeometry,
+  createSearchReplayPanel,
+  neededTraceEdgeIds,
+  type SearchReplayPanelHandle,
+} from './replay/index.js';
 
 /** 选路模块句柄；在 main() 中创建后供面板回调使用。 */
 let pathSelection: PathSelectionHandle | null = null;
+let searchReplay: SearchReplayPanelHandle | null = null;
 /** 权重或着色模式变化后由宿主重建路网图层。 */
 let refreshRoadLayer: (() => void) | null = null;
 let refreshTransferPointPresentation: (() => void) | null = null;
@@ -78,6 +101,44 @@ let weightProfile: WeightProfile = {
   speedFactor: 1,
   speedOverridesKmh: {},
 };
+/** D 的 /api/weights/traffic 时间槽与事件场景；未取到时按无交通基线着色。 */
+let trafficData: TrafficProfileResponse | null = null;
+/** 与权重面板时段模拟同步的当前时段状态。 */
+let trafficState: TrafficSelectionState = {
+  hourEnabled: false,
+  hourOfDay: 8.5,
+  congestionEnabled: true,
+  eventsEnabled: true,
+};
+let syncTrafficControl: ((state: TrafficSelectionState) => void) | null = null;
+let refreshTrafficStats: (() => void) | null = null;
+let trafficRecomputeTimer: number | undefined;
+
+function currentRoadTrafficContext(mode: RoadColorMode): RoadTrafficContext {
+  return {
+    profile: trafficData?.congestion ?? null,
+    events: trafficData?.events ?? [],
+    hourOfDay: trafficState.hourOfDay,
+    congestionEnabled: trafficState.congestionEnabled,
+    eventsEnabled: trafficState.eventsEnabled,
+    // 切换到“按拥堵”时先用当前时段做可视化预览；时段回放/统计/路径仍由 hourEnabled 控制。
+    enabled: trafficState.hourEnabled || mode === 'congestion',
+  };
+}
+
+function currentRoadColorUpdateKey(mode: RoadColorMode): string {
+  return [
+    mode,
+    weightProfile.speedFactor,
+    JSON.stringify(weightProfile.speedOverridesKmh),
+    JSON.stringify(roadSpeedTable),
+    trafficState.hourEnabled ? trafficState.hourOfDay : 'off',
+    trafficState.congestionEnabled ? 'c1' : 'c0',
+    trafficState.eventsEnabled ? 'e1' : 'e0',
+    trafficData?.congestion.slotMinutes ?? 0,
+    trafficData?.events.length ?? 0,
+  ].join('|');
+}
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -152,14 +213,17 @@ async function initStatsPanel(): Promise<void> {
 
   // 权重配置面板(issue #45):与统计面板并列,可独立收起。
   const weightPanel = createWeightPanel({
-    onChange: (profile) => {
+    onChange: (profile, traffic) => {
       weightProfile = { ...weightProfile, ...profile };
+      trafficState = traffic ? { ...traffic } : { ...trafficState, hourEnabled: false };
+      syncTrafficControl?.(trafficState);
       refreshRoadLayer?.();
       void refreshStats(statsPanel, weightPanel);
       // 权重参数影响"用时最短"口径的路径,配置变化后重算当前路径。
       pathSelection?.recompute();
     },
   });
+  refreshTrafficStats = () => void refreshStats(statsPanel, weightPanel);
   host.append(createCollapsibleSection('权重配置', weightPanel.element, true).element);
 
   const profileResponse = await fetchWeightProfile();
@@ -189,6 +253,7 @@ async function refreshStats(
         metric: weightProfile.metric,
         speedFactor: weightProfile.speedFactor,
         speedOverridesKmh: weightProfile.speedOverridesKmh,
+        ...toTrafficQueryOptions(trafficState),
       }),
     );
   } catch {
@@ -224,9 +289,25 @@ async function main(): Promise<void> {
     zoom: WUHAN_ZOOM,
     attributionControl: { compact: true },
   });
+  const performanceStatus = createPerformanceStatus();
+  document.getElementById('hud-status')?.append(performanceStatus.element);
+  const performanceMonitor = createPerformanceMonitor();
+  const unsubscribePerformance = subscribePerformanceSnapshots((snapshot) =>
+    performanceStatus.update(snapshot),
+  );
+  performanceStatus.update(performanceMonitor.getSnapshot());
+  performanceMonitor.start();
+  window.addEventListener(
+    'beforeunload',
+    () => {
+      unsubscribePerformance();
+      performanceMonitor.dispose();
+    },
+    { once: true },
+  );
   const scaleControl = new ScaleControl({ maxWidth: 120, unit: 'metric' });
   const scaleElement = scaleControl.onAdd(map);
-  document.getElementById('hud-status')?.append(scaleElement);
+  document.getElementById('map-scale')?.append(scaleElement);
 
   const suppressBasemapTransportation = (): void => {
     if (!map.isStyleLoaded()) return;
@@ -294,8 +375,9 @@ async function main(): Promise<void> {
   // 转换点图标覆盖层:Font Awesome 图标画在地图之上(详见 transfer-point-overlay.ts 的说明)。
   const transferOverlay = createTransferPointOverlay(map);
 
-  let roadsLayer: PathLayer<RoadFeature> | null = null;
-  let currentRoadFeatures: RoadFeature[] = [];
+  let roadsLayer: PathLayer<RoadRenderItem> | null = null;
+  let roadRenderModel: RoadRenderModel | null = null;
+  let roadViewport: RoadViewportResult | null = null;
   let roadColorMode: RoadColorMode = 'highway';
   let transferPoints: TransferPoint[] = [];
   let transferPointLayers: Layer[] = [];
@@ -311,6 +393,8 @@ async function main(): Promise<void> {
     if (roadsLayer !== null) layers.push(roadsLayer);
     layers.push(...transferPointLayers);
     layers.push(...restrictionLayers);
+    if (searchReplay !== null) layers.push(...searchReplay.getLayers());
+    // 起终点标记压在回放图层之上；A* 回放时选路卡的静态整条路径会自动隐藏。
     if (pathSelection !== null) layers.push(...pathSelection.getLayers());
     overlay.setProps({ layers });
   };
@@ -328,8 +412,9 @@ async function main(): Promise<void> {
     },
     onClick: (info) => {
       if (pathSelection?.isActive() === true) return true; // 选点模式下不弹道路属性
-      if (info.object && info.coordinate) {
-        showProperty(info.object as RoadFeature, info.x, info.y);
+      const feature = unwrapRoadFeature(info.object);
+      if (feature !== null && info.coordinate) {
+        showProperty(feature, info.x, info.y);
         lastShowAt = performance.now();
       } else if (performance.now() - lastShowAt > 150) {
         hideProperty();
@@ -339,28 +424,96 @@ async function main(): Promise<void> {
   });
   map.addControl(overlay);
 
+  const currentRoadBounds = (): RoadBounds => {
+    const bounds = map.getBounds();
+    return {
+      minLon: bounds.getWest(),
+      minLat: bounds.getSouth(),
+      maxLon: bounds.getEast(),
+      maxLat: bounds.getNorth(),
+    };
+  };
+
   const rebuildRoadsLayer = (): void => {
     roadsLayer =
-      currentRoadFeatures.length === 0
+      roadViewport === null
         ? null
-        : createRoadsLayer(currentRoadFeatures, {
+        : createRoadsLayerFromView(roadViewport.items, roadViewport.lod, {
             colorMode: roadColorMode,
+            colorUpdateKey: currentRoadColorUpdateKey(roadColorMode),
             speedContext: {
               speedFactor: weightProfile.speedFactor,
               speedOverridesKmh: weightProfile.speedOverridesKmh,
               speedTable: roadSpeedTable,
+              traffic: currentRoadTrafficContext(roadColorMode),
             },
           });
     refreshLayers();
   };
   refreshRoadLayer = rebuildRoadsLayer;
 
+  const updateRoadViewport = (loadStartedAt?: number): void => {
+    if (roadRenderModel === null) {
+      roadViewport = null;
+      roadsLayer = null;
+      refreshLayers();
+      performanceMonitor.setRoadRender(null);
+      return;
+    }
+    const viewport = queryRoadViewport(roadRenderModel, currentRoadBounds(), map.getZoom());
+    roadViewport = viewport;
+    rebuildRoadsLayer();
+    performanceMonitor.setRoadRender({
+      lod: viewport.lod,
+      zoom: viewport.zoom,
+      sourceWayCount: roadRenderModel.totalWayCount,
+      visibleWayCount: viewport.visibleWayCount,
+      totalVertexCount: roadRenderModel.totalVertexCount,
+      renderedVertexCount: viewport.renderedVertexCount,
+      indexBuildMs: roadRenderModel.buildMs,
+      viewportQueryMs: viewport.queryMs,
+    });
+    if (loadStartedAt !== undefined) {
+      performanceMonitor.setNetworkLoadMs(performance.now() - loadStartedAt);
+    }
+  };
+
+  const installRoadNetwork = (features: RoadFeature[], loadStartedAt: number): void => {
+    roadRenderModel = buildRoadRenderModel(features);
+    updateRoadViewport(loadStartedAt);
+  };
+
   const roadColorControl = createRoadColorControl({
     initialMode: roadColorMode,
+    initialTrafficHour: trafficState.hourOfDay,
+    onTrafficHourChange: (hour, playing) => {
+      trafficState = { ...trafficState, hourEnabled: true, hourOfDay: hour };
+      refreshRoadLayer?.();
+      if (playing) return;
+      if (trafficRecomputeTimer !== undefined) window.clearTimeout(trafficRecomputeTimer);
+      trafficRecomputeTimer = window.setTimeout(() => {
+        trafficRecomputeTimer = undefined;
+        refreshTrafficStats?.();
+        pathSelection?.recompute();
+      }, 180);
+    },
     onChange: (mode) => {
       roadColorMode = mode;
+      document.documentElement.dataset.roadColorMode = mode;
       rebuildRoadsLayer();
     },
+  });
+  document.documentElement.dataset.roadColorMode = roadColorMode;
+  syncTrafficControl = (state) =>
+    roadColorControl.setTrafficHour(state.hourOfDay, state.hourEnabled);
+  window.addEventListener('beforeunload', () => roadColorControl.dispose(), { once: true });
+  void fetchTrafficProfile().then((data) => {
+    trafficData = data;
+    roadColorControl.setTrafficStatus(
+      data === null ? 'unavailable' : 'ready',
+      data?.congestion.slotMinutes,
+    );
+    refreshRoadLayer?.();
   });
 
   // 左栏堆叠容器:选路卡与转向编辑器纵向排布。
@@ -370,6 +523,44 @@ async function main(): Promise<void> {
   leftStack.className = 'left-stack';
   (document.getElementById('app') ?? document.body).append(leftStack);
   (document.getElementById('app') ?? document.body).append(roadColorControl.element);
+
+  let replayRequestToken = 0;
+  let baseFeaturesPromise: Promise<RoadFeature[]> | null = null;
+  const loadBaseFeatures = (): Promise<RoadFeature[]> => {
+    if (baseFeaturesPromise === null) {
+      baseFeaturesPromise = fetchNetwork().then((collection) => collection.features);
+    }
+    return baseFeaturesPromise;
+  };
+  const handleSearchTraceChange = (
+    result: { trace: SearchTrace; coordinates: [number, number][] } | null,
+  ): void => {
+    const token = ++replayRequestToken;
+    if (result === null) {
+      searchReplay?.clear();
+      return;
+    }
+    void loadBaseFeatures()
+      .then((features) => {
+        if (token !== replayRequestToken || searchReplay === null) return;
+        const needed = neededTraceEdgeIds(result.trace.steps, result.trace.frontiers);
+        searchReplay.setTrace({
+          trace: result.trace,
+          finalCoordinates: result.coordinates,
+          geometry: buildSearchTraceGeometry(features, needed),
+        });
+        pathSelection?.setReplayDisplayed(true);
+      })
+      .catch((error: unknown) => {
+        if (token === replayRequestToken) searchReplay?.clear();
+        console.error('A* 回放几何准备失败', error);
+      });
+  };
+  searchReplay = createSearchReplayPanel({
+    onLayersChange: refreshLayers,
+    onDismiss: () => pathSelection?.setReplayDisplayed(false),
+  });
+  (document.getElementById('app') ?? document.body).append(searchReplay.element);
 
   pathSelection = createPathSelection({
     map,
@@ -386,6 +577,8 @@ async function main(): Promise<void> {
       speedFactor: weightProfile.speedFactor,
       speedOverridesKmh: weightProfile.speedOverridesKmh,
     }),
+    onSearchTraceChange: handleSearchTraceChange,
+    getTrafficParams: () => toTrafficQueryOptions(trafficState),
   });
 
   turnEditor = createTurnEditor({
@@ -437,6 +630,7 @@ async function main(): Promise<void> {
   async function activateMode(mode: DisplayMode, initial = false): Promise<void> {
     if (!initial && currentMode === mode) return;
 
+    const loadStartedAt = performance.now();
     const token = ++modeRequestToken;
     const label = travelModeLabel(mode);
     hideProperty();
@@ -460,8 +654,7 @@ async function main(): Promise<void> {
       }
       if (token !== modeRequestToken) return;
 
-      currentRoadFeatures = network.features;
-      rebuildRoadsLayer();
+      installRoadNetwork(network.features, loadStartedAt);
       transferPoints = points;
       transferPointLayers = createTransferPointsLayers(points, map.getZoom(), mapTheme);
       transferOverlay.setPoints(
@@ -493,10 +686,10 @@ async function main(): Promise<void> {
 
       if (initial) {
         try {
+          const fallbackStartedAt = performance.now();
           const baseNetwork = await fetchNetwork();
           if (token !== modeRequestToken) return;
-          currentRoadFeatures = baseNetwork.features;
-          rebuildRoadsLayer();
+          installRoadNetwork(baseNetwork.features, fallbackStartedAt);
           transferPoints = [];
           transferPointLayers = [];
           transferOverlay.setPoints([]);
@@ -533,6 +726,8 @@ async function main(): Promise<void> {
 
   map.on('zoomend', refreshTransferPoints);
   map.on('moveend', refreshTransferPoints);
+  map.on('moveend', () => updateRoadViewport());
+  map.on('resize', () => updateRoadViewport());
   map.on('movestart', hideProperty);
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') hideProperty();
