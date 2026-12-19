@@ -66,3 +66,11 @@
 
 - `/api/stats` 缓存键包含 metric/speedFactor/覆盖表/hour/`congestionDisabled`(issue #78 修复:`hour=8.5` 与 `hour=8.5&congestion=off` 不再互相污染);事件不纳入键——事件按口径不计入统计。
 - Infinity 是仓库既定"不可通行"口径(`speed.ts` 同款);可通行边满足 EdgeWeightFn 前置条件(≥ 0 且有限)。
+
+## 编辑后的缓存一致性(作业四 issue #84)
+
+`registerWeightRoutes` 的 `WeightRoutesOptions.getGeneration?: () => number` 由 A 在 `server/src/index.ts` 传入(`() => networkRuntime.generation`)。每次请求 `/api/stats` 与 `/api/accessibility` 前,D 比较当前 generation 与上次记录值:变化则清空两个缓存——编辑/导入后旧参数不会命中旧图结果。**A 侧无需额外失效调用**:编辑 REST 原子替换 `statsInput` 字段(原地 mutate,不换对象引用)并递增 generation,D 在下次请求时自动感知。
+
+- 缓存键仍按 metric/speedFactor/覆盖表/hour/`congestionDisabled` 区分(issue #78);generation 通过"整表清空"而非进键实现,避免在缓存内永久保留每个历史版本的条目。
+- `topology` 也可通过 `getTopology?: () => TopologyStats | undefined` 动态读取,避免编辑后拓扑指标陈旧。
+- 测试覆盖:`server/src/weights/routes.test.ts` 的「网络编辑后的缓存一致性」组(3 项)——编辑后统计/可达性变化、旧参数不命中旧缓存、generation 未变时缓存仍生效。

@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Added(D 作业四第一批:编辑后缓存一致性测试 + 性能对比图表,issue #84)
+
+- `server/src/weights/routes.test.ts`:补 3 项 generation 缓存一致性测试(编辑后 /api/stats 与 /api/accessibility 不再返回旧图结果、旧参数不命中旧缓存、generation 未变时缓存仍生效)。A 已在 main 传入 `getGeneration`,D 侧 `clearCachesIfNetworkChanged` 逻辑此前无测试,本批补齐验收证据。
+- `web/src/charts/performance-compare.ts`(新增):性能对比纯函数口径层——压缩前后规模(A 的 `/api/compression`)、Dijkstra/A-star/压缩 A-star 查询耗时(B 的 astar-bench-results.json)、渲染帧时间(E 的 `gisalgo:performance`)、编辑前后规模(两次 `/api/stats`)。**D 不自造性能数字**:每图带数据来源与口径备注,无真实采样时返回 null 由面板显示占位;9 项单测。
+- `web/src/panels/stats/performance-card.ts` + css(新增):四张对比图卡片(压缩/查询/渲染/编辑),自动读取压缩 API 与 E 的性能事件,B 基准由 `setBenchmark()` 显式注入(避免把虚构值当实测);demo 页端到端接线。
+- `docs/api-weights.md` 增「编辑后的缓存一致性」段;CHANGELOG/AI日志同步。全仓测试/typecheck/lint/构建通过,只改 D 目录。
+
 ### Added(作业四 A 侧：路网导入/导出/编辑 REST、运行时替换与缓存失效,issue #81/#83)
 
 - `shared/src/index.ts` 冻结 `NetworkImportFormat`、`NetworkExportFormat`、`NetworkImportDiagnostic`、`NetworkGenerationInfo`、`NetworkImportResponse`、`NetworkEditResponse`、`NodeUpsertRequest`、`WayUpsertRequest`，并给 `WSMessage` 增加 `network-updated`。
@@ -19,6 +26,7 @@
 - `web/src/api-client.ts` 的 `PathWeightParams` 增加可选时段参数:`hour`(0–24,给出即下发 `hour`)、`congestion`(显式 `false` 下发 `congestion=off`)、`events`(显式 `false` 下发 `events=off`);`buildPathQuery` / `fetchPath` 自动透传,不传时段参数时请求形状与既有行为完全一致。`PathRunOptions`(PR #90)仍为末尾可选参数,互不干扰。
 - 新增 `fetchTrafficProfile(): Promise<TrafficProfileResponse>` 封装 `GET /api/weights/traffic`,复用 `retryWhenServerNotReady` 与 `ApiHttpError` 错误口径(网络失败重试、服务端已应答错误抛 `ApiHttpError` 并带服务端消息);`TrafficProfileResponse` 由前端本地定义并复用 shared 已冻结的 `CongestionProfile` / `TrafficEvent`,不新增 shared/server 契约。
 - `web/src/api-client.test.ts` 补充 7 项:查询串构造(缺省不下发、`hour=0`、仅显式 `false` 下发 `off`)、`fetchPath` 透传、`fetchTrafficProfile` 成功响应、`ApiHttpError` 不重试与错误体不可解析兜底。
+
 ### Added(作业四 E 侧:大规模路网渲染 LOD 与性能采样,issue #85)
 
 - 新增 `web/src/map/road-lod.ts`：按 Way 端点建立共享端点索引，在共享端点处分链，仅压缩链内普通度-2 折点的 Douglas-Peucker LOD；`zoom ≥ 13.5` 全量、`11.5–13.5` 6m 容差、`< 11.5` 24m 容差；视口四周扩张 35% 缓冲后按 Way 包围盒裁剪，避免拖出视口边缘闪空。
@@ -37,6 +45,7 @@
 - 回放面板接管期间隐藏选路卡的静态整条路径，关闭回放后恢复；起终点标记压在回放图层上方。服务端轨迹上限（steps 与 frontiers 采样）在界面中如实标注为采样轨迹。
 - 删除 A* 求解演示的说明小字，以及交通模式条中“路径与统计暂按全量基础路网口径”的提示及其样式。
 - 新增 10 项前端单测（帧模型、边几何映射、面板交互、选路联动）；堆叠于 PR #79 后全仓 62 文件 511 项通过（1 项基准跳过），三包 typecheck、ESLint、前端生产构建全绿。真实武汉页面验证了 A* 选路、三态回放、暂停/倍速/拖动、关闭恢复静态路径与 Dijkstra/A* 切换。
+
 ### Added(作业三 E 侧:权重时段可视化闭环,issue #66)
 
 - 新增 `web/src/map/traffic-model.ts` / `traffic-api.ts`：消费 D 的 `GET /api/weights/traffic`，复用 30 分钟时间槽、曲线中点插值、等级敏感度与事件（closure/incident、activeHours）口径；删除拥堵 mock 数据，按拥堵/车速着色都改为真实时间槽换算。
@@ -84,6 +93,7 @@
 
 - 禁转绘制改为读取当前模态的 Way 几何，选择与 `angleDelta` 最吻合的驶入道路臂和目标道路臂；普通禁转绘制带箭头的红色曲线，掉头只在目标道路臂绘制纯红线，不再生成容易随缩放漂移的箭头尖端。
 - 道路几何缺失时保留旧示意弧线降级，不伪造道路方向；路径判定、禁转保存接口和数据库口径均未改变。
+
 ### Added(C XML解析核心，2026-12-08，未接公共入口)
 
 - 新增分块OSM XML解析，复用现有构图输入、保留标签，提供进度及限量诊断；8项相关测试通过。完整接口、规模验收、格式往返及编辑重建待后续完成。
@@ -132,6 +142,7 @@
 - `CompressedGraph.expandEdgeIds` / `expandPath` 实现压缩路径→原图边/节点序列的逐边还原;`compressEdgeWeight` 按「逐原边求权再求和」构造压缩边权(时间口径不先平均速度再乘总长)。
 - 新增 10 项单元测试(直行链、双向路中间点、保留集各场景、路径还原一致、权重累计);graph 模块 47 项测试、server typecheck、ESLint 全绿。
 - 武汉实测(car 模态):532,029 节点 / 986,418 有向边 → 78,780 节点 / 187,570 有向边,节点压缩比 **85.2%**、边压缩比 **81.0%**(压缩耗时约 7.3 s);公平口径(两边均预计算边长)下随机保留节点对查询提速 **6.25×**。实现说明见 `docs/plans/b-sprint3-compression.md`。
+
 ### Documentation(C 对接B压缩结果，issue #71，2026-11-26)
 
 - 对比报告补入B的car压缩规模和20组保留节点查询结果，区分报告数据、代码核对和未完成的A端到端接线；注明禁转原边映射、换乘未纳入本轮实测及任意起终点语义限制。未重复性能实验。

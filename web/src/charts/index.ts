@@ -11,6 +11,18 @@ export {
   horizontalBarOption,
 } from './factory.js';
 export {
+  compressionComparison,
+  editComparison,
+  formatMetricValue,
+  queryComparison,
+  renderComparison,
+  toBarInputs,
+  type BenchmarkQueryRow,
+  type BenchmarkResultView,
+  type ComparisonGroup,
+  type ComparisonRow,
+} from './performance-compare.js';
+export {
   formatCount,
   formatDuration,
   formatKilometers,
@@ -19,6 +31,8 @@ export {
   roundKilometers,
 } from './format.js';
 export type {
+  CompressionReportResponse,
+  CompressionStats,
   HighwayStat,
   LengthBucket,
   NetworkStats,

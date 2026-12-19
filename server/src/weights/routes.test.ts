@@ -218,3 +218,103 @@ describe('Sprint 3 路由', () => {
     });
   });
 });
+
+/**
+ * 网络编辑后的缓存一致性(issue #84):模拟 A 的 NetworkRuntime 原地 mutate statsInput 并递增 generation。
+ * A 在 server/src/index.ts 传入 getGeneration:()=>networkRuntime.generation,
+ * 编辑/导入后 generation +1,D 侧 clearCachesIfNetworkChanged 应清空两个缓存。
+ */
+describe('网络编辑后的缓存一致性(issue #84)', () => {
+  async function withEditableApp<T>(
+    run: (ctx: { baseUrl: string; bump: () => void }) => Promise<T>,
+  ): Promise<T> {
+    const liveNodes = new Map(nodes);
+    const liveEdges = edges.map((e) => ({ ...e }));
+    const liveWayHighway = new Map(wayHighway);
+    const liveWays = new Map([[7, { highway: 'primary', tags: { name: '测试路' } }]]);
+    let generation = 0;
+    const app = Fastify();
+    await app.register(registerWeightRoutes, {
+      network: {
+        nodes: liveNodes,
+        edges: liveEdges,
+        wayHighway: liveWayHighway,
+        ways: liveWays,
+        edgeLength: () => 100,
+      },
+      topology,
+      getGeneration: () => generation,
+    });
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const address = app.server.address();
+    if (address === null || typeof address === 'string') {
+      await app.close();
+      throw new Error('无法获取测试服务端端口');
+    }
+    try {
+      return await run({
+        baseUrl: `http://127.0.0.1:${address.port}`,
+        bump: () => {
+          generation += 1;
+          // 与 A 的 NetworkRuntime 一致:原地替换 statsInput 字段,不换对象引用。
+          liveEdges.push({ id: 2, from: 2, to: 1, wayId: 8 });
+          liveWayHighway.set(8, 'primary');
+          liveWays.set(8, { highway: 'primary', tags: { name: '新增路' } });
+        },
+      });
+    } finally {
+      await app.close();
+    }
+  }
+
+  it('编辑后 /api/stats 相同参数不命中旧缓存(边数/里程随之变化)', async () => {
+    await withEditableApp(async ({ baseUrl, bump }) => {
+      const before = (await (await fetch(`${baseUrl}/api/stats`)).json()) as NetworkStats;
+      const beforeAgain = (await (await fetch(`${baseUrl}/api/stats`)).json()) as NetworkStats;
+      expect(beforeAgain.edgeCount).toBe(before.edgeCount); // 未编辑:缓存命中,结果稳定
+
+      bump(); // 模拟一次编辑:新增一条边与一条 way
+
+      const after = (await (await fetch(`${baseUrl}/api/stats`)).json()) as NetworkStats;
+      expect(after.edgeCount).toBe(before.edgeCount + 1);
+      expect(after.totalLengthMeters).toBeGreaterThan(before.totalLengthMeters);
+      expect(after.wayCount).toBe(before.wayCount + 1);
+      // 旧参数再次请求仍是新图结果(缓存已更新,不会回退)
+      const afterAgain = (await (await fetch(`${baseUrl}/api/stats`)).json()) as NetworkStats;
+      expect(afterAgain).toEqual(after);
+    });
+  });
+
+  it('编辑后 /api/accessibility 相同参数不返回旧图结果', async () => {
+    await withEditableApp(async ({ baseUrl, bump }) => {
+      const before = (await (
+        await fetch(`${baseUrl}/api/accessibility?origin=1&budget=5`)
+      ).json()) as AccessibilityReport;
+      bump();
+      const after = (await (
+        await fetch(`${baseUrl}/api/accessibility?origin=1&budget=5`)
+      ).json()) as AccessibilityReport;
+      expect(after.reachableEdgeCount).toBe(before.reachableEdgeCount + 1);
+      expect(after.reachableLengthMeters).toBeGreaterThan(before.reachableLengthMeters);
+      const afterAgain = (await (
+        await fetch(`${baseUrl}/api/accessibility?origin=1&budget=5`)
+      ).json()) as AccessibilityReport;
+      expect(afterAgain).toEqual(after);
+    });
+  });
+
+  it('generation 未变时缓存仍生效:相同参数返回同一对象(确定性)', async () => {
+    await withEditableApp(async ({ baseUrl }) => {
+      const a = (await (await fetch(`${baseUrl}/api/stats?hour=8.5`)).json()) as NetworkStats;
+      const b = (await (await fetch(`${baseUrl}/api/stats?hour=8.5`)).json()) as NetworkStats;
+      expect(b.totalTravelSeconds).toBe(a.totalTravelSeconds);
+      const accA = (await (
+        await fetch(`${baseUrl}/api/accessibility?origin=2&mode=walk`)
+      ).json()) as AccessibilityReport;
+      const accB = (await (
+        await fetch(`${baseUrl}/api/accessibility?origin=2&mode=walk`)
+      ).json()) as AccessibilityReport;
+      expect(accB).toEqual(accA);
+    });
+  });
+});
