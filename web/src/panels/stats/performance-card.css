@@ -1,0 +1,30 @@
+/* 性能对比卡片:作业四 issue #84(D 侧),风格与 gisalgo-dark 主题一致 */
+
+.gis-perf {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.gis-perf > .gis-panel__head {
+  grid-column: 1 / -1;
+}
+
+.gis-perf__card {
+  min-width: 0;
+}
+
+.gis-perf__card .gis-card__body {
+  height: 180px;
+}
+
+.gis-perf__card .gis-note {
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--gis-muted, #9aa4b2);
+}
+
+.gis-perf__card .gis-card__title {
+  color: var(--gis-gold, #f2c66d);
+}
