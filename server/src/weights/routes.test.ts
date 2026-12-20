@@ -303,7 +303,7 @@ describe('网络编辑后的缓存一致性(issue #84)', () => {
     });
   });
 
-  it('generation 未变时缓存仍生效:相同参数返回同一对象(确定性)', async () => {
+  it('generation 未变时缓存仍生效:相同参数结果一致(确定性)', async () => {
     await withEditableApp(async ({ baseUrl }) => {
       const a = (await (await fetch(`${baseUrl}/api/stats?hour=8.5`)).json()) as NetworkStats;
       const b = (await (await fetch(`${baseUrl}/api/stats?hour=8.5`)).json()) as NetworkStats;
