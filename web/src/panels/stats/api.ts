@@ -3,7 +3,11 @@
  * 服务端路由尚未注册时返回 null 而不是抛错,由面板决定降级到示例数据——
  * 这样 A 未注册插件之前,前端仍可独立开发与演示(见 D 的集成 issue)。
  */
-import type { NetworkStats, WeightProfileResponse } from '../../charts/index.js';
+import type {
+  CompressionReportResponse,
+  NetworkStats,
+  WeightProfileResponse,
+} from '../../charts/index.js';
 
 const API_BASE = '/api';
 
@@ -100,4 +104,9 @@ export async function fetchAccessibility(params: {
   if (params.congestionOff === true) query.set('congestion', 'off');
   if (params.eventsOff === true) query.set('events', 'off');
   return getJson<AccessibilityReportView>(`/accessibility?${query.toString()}`);
+}
+
+/** 拉取压缩规模(A 的 /api/compression,冻结契约 CompressionReportResponse)。 */
+export async function fetchCompression(mode = 'car'): Promise<CompressionReportResponse | null> {
+  return getJson<CompressionReportResponse>(`/compression?mode=${mode}`);
 }

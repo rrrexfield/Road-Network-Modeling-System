@@ -10,6 +10,7 @@ import { createWeightPanel, type WeightPanelTraffic } from '../weight/weight-pan
 import { fetchStats, fetchWeightProfile } from './api.js';
 import { SAMPLE_STATS } from './sample.js';
 import { createAccessibilityCard } from './accessibility-card.js';
+import { createPerformanceCard } from './performance-card.js';
 import { createStatsPanel } from './stats-panel.js';
 import './demo.css';
 
@@ -22,6 +23,7 @@ function must<T extends HTMLElement>(selector: string): T {
 const statsSlot = must<HTMLDivElement>('#slot-stats');
 const weightSlot = must<HTMLDivElement>('#slot-weight');
 const accessSlot = must<HTMLDivElement>('#slot-access');
+const perfSlot = must<HTMLDivElement>('#slot-perf');
 const sourceBadge = must<HTMLSpanElement>('#demo-source');
 const topologyButton = must<HTMLButtonElement>('#demo-topology');
 
@@ -30,9 +32,11 @@ const weightPanel = createWeightPanel({
   onChange: (profile, traffic) => void reload(profile, traffic),
 });
 const accessCard = createAccessibilityCard();
+const performanceCard = createPerformanceCard();
 statsSlot.append(statsPanel.element);
 weightSlot.append(weightPanel.element);
 accessSlot.append(accessCard.element);
+perfSlot.append(performanceCard.element);
 
 let speedTable: Readonly<Record<string, number>> | undefined;
 let latest: NetworkStats | null = null;
@@ -93,6 +97,7 @@ async function main(): Promise<void> {
   speedTable = profileResponse?.speedTable;
   await reload();
   accessCard.refresh();
+  performanceCard.refresh();
 }
 
 void main().catch((error: unknown) => {
