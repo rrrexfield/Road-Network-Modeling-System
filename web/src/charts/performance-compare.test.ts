@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CompressionStats } from '@gisalgo/shared';
-import type { PerformanceSnapshot } from '../map/performance-monitor.js';
+import type { PerformanceSnapshot } from '../map/index.js';
 import {
   compressionComparison,
   editComparison,
@@ -85,6 +85,15 @@ describe('性能对比图口径(issue #84:不自造数字)', () => {
         ],
       }),
     ).toBeNull();
+  });
+
+  it('压缩耗时全部缺失时省略压缩图行,不以 0 冒充实测', () => {
+    const g = queryComparison({
+      ...bench,
+      queries: bench.queries.map((q) => ({ ...q, astarCompressedMs: Number.NaN })),
+    })!;
+    expect(g.rows.map((r) => r.name)).toEqual(['Dijkstra(原图)', 'A*(原图)']);
+    expect(g.rows.map((r) => r.value)).toEqual([15, 6]);
   });
 
   it('渲染帧时间对比:均值/p95/最大三行,含采样数与加载耗时', () => {

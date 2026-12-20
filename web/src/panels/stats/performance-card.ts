@@ -24,7 +24,7 @@ import {
   toBarInputs,
   type ComparisonGroup,
 } from '../../charts/index.js';
-import { PERFORMANCE_EVENT_NAME, type PerformanceSnapshot } from '../../map/performance-monitor.js';
+import { PERFORMANCE_EVENT_NAME, type PerformanceSnapshot } from '../../map/index.js';
 import { fetchCompression } from './api.js';
 import type { NetworkStats } from '../../charts/index.js';
 import './performance-card.css';

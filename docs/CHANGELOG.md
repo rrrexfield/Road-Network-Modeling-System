@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Fixed(作业四 D 侧 #84 评审跟进)
+
+- `web/src/charts/performance-compare.ts`：查询耗时对比中 `astarCompressedMs` 全部缺失/非法时不再输出 0 ms 的「A*(压缩图)」行，改为省略该行（缺数据不以 0 冒充实测）；补对应单测。
+- `web/src/charts/performance-compare.ts`、`web/src/panels/stats/performance-card.ts` 及测试改为经 E 的公开入口 `web/src/map/index.ts` 引用 `PerformanceSnapshot` / `PERFORMANCE_EVENT_NAME`，去除跨目录深引用。
+- `server/src/weights/routes.test.ts`：generation 缓存测试名称改为「相同参数结果一致（确定性）」，与实际 JSON 断言口径一致。
+
 ### Added(作业四 E 侧:路网编辑器与导入导出界面,issue #85)
 
 - 新增 `web/src/panels/editor/network-editor.ts` / `network-editor.css`：左栏“路网编辑与数据”面板默认收起为浏览态，展开进入编辑态；修复 `.left-stack` Flex 子项收缩裁切，面板随左栏整体滚动并隐藏左侧滚动条；“导入 / 导出”按钮放到左栏最上方（路径分析上方），点击以弹窗操作；路径分析卡的优化目标/求解演示/跨模态默认隐藏，点击“起终点选路”后展开。节点/道路为两个页签且取点/选路/保存/删除按钮位于表单上方，不显示版本摘要与操作提示小字。

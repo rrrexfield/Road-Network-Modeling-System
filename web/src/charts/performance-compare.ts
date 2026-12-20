@@ -9,7 +9,7 @@
  * 数据源缺失时返回 null,由面板显示占位态——不以 0 或虚构值冒充实测。
  */
 import type { CompressionStats } from '@gisalgo/shared';
-import type { PerformanceSnapshot } from '../map/performance-monitor.js';
+import type { PerformanceSnapshot } from '../map/index.js';
 
 /** B 的 `astar-bench-results.json` 中一条查询记录(字段与 server/src/graph/astar.bench.test.ts 一致)。 */
 export interface BenchmarkQueryRow {
@@ -109,7 +109,7 @@ export function compressionComparison(
 
 /**
  * Dijkstra / A* / 压缩图 A* 查询耗时对比(数据来自 B 的 `astar-bench-results.json`)。
- * 单位:ms。三组均值,样本为固定起终点集合。
+ * 单位:ms。三组均值(压缩耗时样本全部缺失时省略该行),样本为固定起终点集合。
  */
 export function queryComparison(result: BenchmarkResultView | null): ComparisonGroup | null {
   if (!result || !Array.isArray(result.queries) || result.queries.length === 0) return null;
@@ -119,16 +119,19 @@ export function queryComparison(result: BenchmarkResultView | null): ComparisonG
   if (rows.length === 0) return null;
   const dijkstra = mean(rows.map((q) => q.dijkstraMs));
   const astar = mean(rows.map((q) => q.astarMs));
-  const compressed = mean(rows.map((q) => q.astarCompressedMs).filter((v) => Number.isFinite(v)));
+  const compressedSamples = validSamples(rows.map((q) => q.astarCompressedMs));
+  const chartRows: ComparisonRow[] = [
+    { name: 'Dijkstra(原图)', value: dijkstra, colorIndex: 0 },
+    { name: 'A*(原图)', value: astar, colorIndex: 1 },
+  ];
+  if (compressedSamples.length > 0) {
+    chartRows.push({ name: 'A*(压缩图)', value: mean(compressedSamples), colorIndex: 2 });
+  }
   const group: ComparisonGroup = {
     title: '路径查询耗时',
     unit: 'ms',
     source: 'B: server/src/graph/astar.bench.test.ts (RUN_BENCH=1)',
-    rows: [
-      { name: 'Dijkstra(原图)', value: dijkstra, colorIndex: 0 },
-      { name: 'A*(原图)', value: astar, colorIndex: 1 },
-      { name: 'A*(压缩图)', value: compressed, colorIndex: 2 },
-    ],
+    rows: chartRows,
     notes: [
       `${rows.length} 对固定起终点均值;结果文件 ${result.head || '(未标注 GIT_HEAD)'}`,
       `图规模 ${result.nodeCount} 节点 / ${result.edgeCount} 有向边;压缩图仅测性能(空保护集)`,
