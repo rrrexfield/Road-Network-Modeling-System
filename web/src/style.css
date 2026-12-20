@@ -173,7 +173,20 @@ body {
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.left-stack::-webkit-scrollbar,
+.left-stack *::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.left-stack * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 /* 堆叠内改为常规流:高度由内容决定,不再各自定位。 */
@@ -183,6 +196,28 @@ body {
   top: auto;
   left: auto;
   max-width: 100%;
+}
+
+.left-stack > * {
+  flex: 0 0 auto;
+}
+
+.left-stack__actions {
+  width: 232px;
+  max-width: 100%;
+}
+
+.left-stack__actions .network-editor__quick-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.left-stack__actions .network-editor__button {
+  min-height: 31px;
+  background: var(--ui-panel);
+  box-shadow: var(--ui-shadow);
+  backdrop-filter: blur(12px);
 }
 
 /* 转向编辑器在堆叠里由容器统一约束高度,内部列表自行滚动。 */

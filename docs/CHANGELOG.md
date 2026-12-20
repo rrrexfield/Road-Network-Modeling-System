@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### Added(作业四 E 侧:路网编辑器与导入导出界面,issue #85)
+
+- 新增 `web/src/panels/editor/network-editor.ts` / `network-editor.css`：左栏“路网编辑与数据”面板默认收起为浏览态，展开进入编辑态；修复 `.left-stack` Flex 子项收缩裁切，面板随左栏整体滚动并隐藏左侧滚动条；“导入 / 导出”按钮放到左栏最上方（路径分析上方），点击以弹窗操作；路径分析卡的优化目标/求解演示/跨模态默认隐藏，点击“起终点选路”后展开。节点/道路为两个页签且取点/选路/保存/删除按钮位于表单上方，不显示版本摘要与操作提示小字。
+- 节点支持 ID/lon/lat 校验与 PUT 保存/移动、DELETE 删除，并支持“地图取点”：点击地图填入坐标，命中当前模态路口时自动填入节点 ID；道路支持 ID/highway/name/nds 校验与 PUT 保存、DELETE 删除，并支持“地图选路”：点击道路自动填入 ID/名称/等级，通过缓存的 custom 导出读取 `nds`。选中节点/道路后以白晕金点/金线高亮，切换取点、取消、折叠或保存完成后清除高亮。所有写操作先确认，409（如节点仍被道路引用）与 400/404 服务端错误原样提示。
+- 导入导出弹窗：支持 OSM XML、GeoJSON、`gisalgo-custom` 三类文件上传，展示 generation/规模/诊断明细；支持 GeoJSON（可选拓扑扩展）与自定义 JSON 下载，读取 `X-Network-Generation` 并触发浏览器下载。
+- 新增 `network-edit-api.ts` / `network-edit-model.ts`：按 PR #95 冻结契约封装编辑、导入、导出请求与纯表单校验；未改 A 所属 `web/src/api-client.ts`。
+- `main.ts` 接入 WS `network-updated`：按 generation 去重，重新拉取当前模态路网与转换点、重建 LOD/渲染模型、刷新统计并清除旧属性/路径状态；地图取点/选路与路径选点互斥，路网变更后清空 `nds` 缓存，失败保持旧路网。
+- 新增 16 项前端测试（表单模型、API 请求/错误、DOM 面板交互、顶部按钮/弹窗、地图取点/选路、选中高亮图层）；全仓 78 文件 590 项通过（1 项基准跳过），三包 typecheck、ESLint、前端生产构建全绿。通过 Vite 代理真实执行“新增两节点→新增道路→删除被引用节点 409→删道路→删节点”并收到 WS `network-updated`，清理后规模恢复 627,898 节点 / 1,194,218 边 / 69,382 道路。
+
 ### Added(D 作业四第一批:编辑后缓存一致性测试 + 性能对比图表,issue #84)
 
 - `server/src/weights/routes.test.ts`:补 3 项 generation 缓存一致性测试(编辑后 /api/stats 与 /api/accessibility 不再返回旧图结果、旧参数不命中旧缓存、generation 未变时缓存仍生效)。A 已在 main 传入 `getGeneration`,D 侧 `clearCachesIfNetworkChanged` 逻辑此前无测试,本批补齐验收证据。
