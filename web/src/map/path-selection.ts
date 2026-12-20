@@ -329,6 +329,7 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
   }
 
   function syncMetricControls(): void {
+    metricGroup.hidden = !active;
     for (const [value, button] of metricButtonMap) {
       button.disabled = !active;
       button.classList.toggle('is-active', value === metric);
@@ -339,6 +340,7 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
 
   /** 同步 Dijkstra / A* 演示算法控件；跨模态开启时 A* 禁用。 */
   function syncAlgorithmControls(): void {
+    algorithmGroup.hidden = !active;
     for (const [value, button] of algorithmButtonMap) {
       const disabled = !active || (value === 'astar' && crossEnabled);
       button.disabled = disabled;
@@ -353,13 +355,14 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
 
   /** 同步跨模态控件：开关状态、序列按钮选中态、当前序列（按顺序展示）。 */
   function syncCrossControls(): void {
+    crossGroup.hidden = !active;
     crossToggle.textContent = crossEnabled ? '开启' : '关闭';
     crossToggle.classList.toggle('is-active', crossEnabled);
     crossToggle.setAttribute('aria-pressed', String(crossEnabled));
     crossToggle.disabled = !active;
     crossGroup.classList.toggle('is-disabled', !active);
 
-    sequenceGroup.hidden = !crossEnabled;
+    sequenceGroup.hidden = !active || !crossEnabled;
     sequenceClear.disabled = !active;
 
     const normalized = normalizeModeSequence(modeSequence);
