@@ -124,7 +124,7 @@ export async function registerModalRoutes(
     return registry.transferPoints(mode);
   });
 
-  app.get('/api/intersections/nearest', (request, reply) => {
+  app.get('/api/intersections/nearest', async (request, reply) => {
     const query = request.query as {
       lon?: unknown;
       lat?: unknown;
@@ -153,7 +153,7 @@ export async function registerModalRoutes(
 
     let runtime;
     try {
-      runtime = registry.runtime(mode);
+      runtime = await registry.runtimeAsync(mode);
     } catch (error) {
       return fail(reply, mapTurnError(error));
     }
@@ -175,7 +175,7 @@ export async function registerModalRoutes(
     return found;
   });
 
-  app.get('/api/intersections/:nodeId/turns', (request, reply) => {
+  app.get('/api/intersections/:nodeId/turns', async (request, reply) => {
     const mode = parseMode((request.query as { mode?: unknown }).mode);
     if (mode === null) {
       return fail(reply, { status: 400, message: 'mode 必须是 car / walk / bike / bus 之一' });
@@ -190,7 +190,7 @@ export async function registerModalRoutes(
 
     let runtime;
     try {
-      runtime = registry.runtime(mode);
+      runtime = await registry.runtimeAsync(mode);
     } catch (error) {
       return fail(reply, mapTurnError(error));
     }
@@ -205,7 +205,7 @@ export async function registerModalRoutes(
     }
   });
 
-  app.put('/api/intersections/:nodeId/turns', (request, reply) => {
+  app.put('/api/intersections/:nodeId/turns', async (request, reply) => {
     const mode = parseMode((request.query as { mode?: unknown }).mode);
     if (mode === null) {
       return fail(reply, { status: 400, message: 'mode 必须是 car / walk / bike / bus 之一' });
@@ -227,7 +227,7 @@ export async function registerModalRoutes(
 
     let runtime;
     try {
-      runtime = registry.runtime(mode);
+      runtime = await registry.runtimeAsync(mode);
     } catch (error) {
       return fail(reply, mapTurnError(error));
     }

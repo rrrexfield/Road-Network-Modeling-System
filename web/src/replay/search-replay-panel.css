@@ -67,12 +67,12 @@
 }
 
 .search-replay__play {
-  min-width: 64px;
-  height: 28px;
+  min-width: 68px;
+  height: 30px;
   color: var(--ui-accent-ink);
   background: var(--ui-gold);
   border-color: var(--ui-gold);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .search-replay__speeds {
@@ -81,10 +81,10 @@
 }
 
 .search-replay__speed {
-  height: 25px;
-  padding: 0 8px;
-  color: var(--ui-muted);
-  font-size: 10px;
+  height: 30px;
+  padding: 0 10px;
+  color: var(--ui-text);
+  font-size: 12px;
 }
 
 .search-replay__speed.is-active {
@@ -104,7 +104,7 @@
   gap: 13px;
   margin-bottom: 5px;
   color: var(--ui-muted);
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 .search-replay__legend-item {
@@ -135,9 +135,9 @@
 }
 
 .search-replay__stats {
-  gap: 12px;
-  color: var(--ui-muted);
-  font-size: 9.5px;
+  gap: 14px;
+  color: var(--ui-text);
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
 

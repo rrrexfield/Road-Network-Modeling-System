@@ -169,3 +169,17 @@
     width: 228px;
   }
 }
+
+.road-color-control[data-mode='congestion'] .road-color-control__legend {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+
+.road-color-control__legend-label {
+  font-size: 10px;
+}
+
+.road-color-control[data-mode='congestion'] .road-color-control__swatch {
+  width: 18px;
+  height: 6px;
+}

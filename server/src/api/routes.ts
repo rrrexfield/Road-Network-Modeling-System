@@ -233,7 +233,7 @@ export async function registerRoutes(
   }));
 
   // 不带 mode 时行为与作业一完全一致;带 mode 时返回该模态实际可通行的道路
-  app.get('/api/network', (request, reply) => {
+  app.get('/api/network', async (request, reply) => {
     const raw = (request.query as { mode?: unknown }).mode;
     if (raw === undefined) return network.geojson;
     const mode = parseMode(raw);
@@ -251,11 +251,17 @@ export async function registerRoutes(
         .send({ error: { message: modal.unavailableReason ?? '派生数据不可用' } });
     }
     // 预先序列化的 JSON 字符串:避免每次请求重复 stringify 整个路网
-    return reply.type('application/json').send(modal.featuresJson(mode));
+    return reply.type('application/json').send(await modal.featuresJsonAsync(mode));
   });
 
+  app.get('/api/modal-status', () =>
+    modal !== undefined
+      ? modal.getStatus()
+      : { phase: 'idle' as const, current: null, completed: [] as string[] },
+  );
+
   if (pathDeps !== undefined) {
-    app.get('/api/path', (request, reply) => {
+    app.get('/api/path', async (request, reply) => {
       // 每次请求读取当前图引用：编辑/导入会就地替换 pathDeps.graph / wayHighway。
       const baseGraph = pathDeps.graph;
       const baseWayHighway = pathDeps.wayHighway;
@@ -354,6 +360,7 @@ export async function registerRoutes(
             .send({ error: { message: modal.unavailableReason ?? '派生数据不可用' } });
         }
         try {
+          for (const mode of modes) await modal.runtimeAsync(mode);
           const result = findMultimodalPath(modes, fromPoint, toPoint, {
             registry: modal,
             network,
@@ -396,13 +403,13 @@ export async function registerRoutes(
             .code(503)
             .send({ error: { message: modal.unavailableReason ?? '派生数据不可用' } });
         }
-        const runtime = modal.runtime(mode);
+        const runtime = await modal.runtimeAsync(mode);
         activeGraph = runtime.graph;
         activeWayHighway = runtime.wayHighway;
         activeMode = mode;
         isTurnForbidden = (via, from, to) => runtime.service.isForbidden(via, from, to);
         if (compressedRequested) {
-          const { view, fresh } = runtime.compressedView();
+          const { view, fresh } = await runtime.compressedViewAsync();
           compressionView = view;
           turnVersion = view.turnVersion;
           if (fresh) logCompressionBuild(request.log, mode, view);
@@ -531,7 +538,7 @@ export async function registerRoutes(
 
   // 作业三(issue #69):压缩图统计。首次请求会触发该模态的压缩构建(约数秒),
   // 之后按 (mode, 禁转表版本号) 命中运行时实例上的缓存。
-  app.get('/api/compression', (request, reply) => {
+  app.get('/api/compression', async (request, reply) => {
     if (modal === undefined) {
       return reply.code(501).send({ error: { message: '多模态路网未启用' } });
     }
@@ -546,7 +553,9 @@ export async function registerRoutes(
         .code(503)
         .send({ error: { message: modal.unavailableReason ?? '派生数据不可用' } });
     }
-    const { view, fresh } = modal.runtime(mode).compressedView();
+    const { view, fresh } = await modal
+      .runtimeAsync(mode)
+      .then((runtime) => runtime.compressedViewAsync());
     if (fresh) logCompressionBuild(request.log, mode, view);
     const body: CompressionReportResponse = {
       mode,
@@ -565,9 +574,8 @@ export async function registerRoutes(
   }
 
   const wsClients = new Set<WsLike>();
-  const broadcastNetworkUpdate = (info: NetworkGenerationInfo): void => {
+  const broadcastMessage = (message: WSMessage): void => {
     if (wsClients.size === 0) return;
-    const message: WSMessage = { type: 'network-updated', payload: info };
     const data = JSON.stringify(message);
     for (const client of wsClients) {
       try {
@@ -577,9 +585,18 @@ export async function registerRoutes(
       }
     }
   };
+  const broadcastNetworkUpdate = (info: NetworkGenerationInfo): void => {
+    broadcastMessage({ type: 'network-updated', payload: info });
+  };
+  const broadcastNetworkUpdating = (info: NetworkGenerationInfo): void => {
+    broadcastMessage({
+      type: 'network-updating',
+      payload: { generation: info.generation, stage: 'rebuilding' },
+    });
+  };
   if (networkRuntime !== undefined) {
     // 作业四(issue #81/#83):导入/导出与在线编辑;变更后推送 WS `network-updated`。
-    await registerNetworkRoutes(app, networkRuntime, broadcastNetworkUpdate);
+    await registerNetworkRoutes(app, networkRuntime, broadcastNetworkUpdate, broadcastNetworkUpdating);
   }
 
   app.get('/ws', { websocket: true }, (connection) => {

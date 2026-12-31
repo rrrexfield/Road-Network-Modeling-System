@@ -48,6 +48,11 @@ export interface WeightPanelHandle {
   getProfile(): WeightProfile;
   /** 读取时段模拟状态。 */
   getTraffic(): WeightPanelTraffic;
+  /**
+   * 由宿主同步外部时段状态（如右下角「按拥堵」时间轴）到本面板控件。
+   * 只更新内部状态与控件，不触发 onChange，避免双向同步死循环或吞掉未完成的去抖回调。
+   */
+  setTraffic(state: WeightPanelTraffic): void;
   dispose(): void;
 }
 
@@ -123,8 +128,8 @@ export function createWeightPanel(options: WeightPanelOptions = {}): WeightPanel
   const factorHint = element(
     'p',
     'gis-note',
-    '系数 >1 表示整体提速(通行时间同比缩短)。该系数只作用于**用时最短**口径,' +
-      '优化目标由起终点选路卡选择;选"最短距离"时本面板的参数不参与路径计算。',
+    '系数 >1 表示整体提速(通行时间同比缩短)。该系数只作用于「用时最短」口径,' +
+      '优化目标由起终点选路卡选择;选「最短距离」时本面板的参数不参与路径计算。',
   );
   root.append(factorGroup, factorHint);
 
@@ -168,7 +173,10 @@ export function createWeightPanel(options: WeightPanelOptions = {}): WeightPanel
     syncControls();
     scheduleEmit();
   });
-  trafficGroup.append(trafficCheck, trafficLabel, trafficValue, hourInput);
+  trafficLabel.prepend(trafficCheck);
+  const trafficHead = element('div', 'gis-traffic__head');
+  trafficHead.append(trafficLabel, trafficValue);
+  trafficGroup.append(trafficHead, hourInput);
 
   const congestionCheck = document.createElement('input');
   congestionCheck.type = 'checkbox';
@@ -196,7 +204,11 @@ export function createWeightPanel(options: WeightPanelOptions = {}): WeightPanel
     scheduleEmit();
   });
 
-  trafficGroup.append(congestionCheck, congestionLabel, eventsCheck, eventsLabel);
+  congestionLabel.prepend(congestionCheck);
+  eventsLabel.prepend(eventsCheck);
+  const trafficSubrow = element('div', 'gis-traffic__subrow');
+  trafficSubrow.append(congestionLabel, eventsLabel);
+  trafficGroup.append(trafficSubrow);
   const trafficHint = element(
     'p',
     'gis-note',
@@ -384,6 +396,22 @@ export function createWeightPanel(options: WeightPanelOptions = {}): WeightPanel
     },
     getProfile: () => profile,
     getTraffic: () => ({ ...trafficState }),
+    setTraffic: (state) => {
+      trafficState.hourEnabled = Boolean(state.hourEnabled);
+      if (Number.isFinite(state.hourOfDay)) {
+        trafficState.hourOfDay = Math.min(24, Math.max(0, state.hourOfDay));
+      }
+      trafficState.congestionEnabled = Boolean(state.congestionEnabled);
+      trafficState.eventsEnabled = Boolean(state.eventsEnabled);
+      trafficCheck.checked = trafficState.hourEnabled;
+      hourInput.value = String(trafficState.hourOfDay);
+      hourInput.disabled = !trafficState.hourEnabled;
+      congestionCheck.checked = trafficState.congestionEnabled;
+      congestionCheck.disabled = !trafficState.hourEnabled;
+      eventsCheck.checked = trafficState.eventsEnabled;
+      eventsCheck.disabled = !trafficState.hourEnabled;
+      syncControls();
+    },
     dispose: () => {
       if (debounceTimer !== undefined) window.clearTimeout(debounceTimer);
     },

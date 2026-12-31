@@ -33,8 +33,20 @@ function buttonByText(root: HTMLElement, text: string): HTMLButtonElement {
   return button;
 }
 
+let autoConfirmAccept = true;
+const confirmObserver = new MutationObserver(() => {
+  const dialogs = document.querySelectorAll('body .ui-modal');
+  for (const dialog of Array.from(dialogs)) {
+    if (dialog.hasAttribute('data-auto-confirmed')) continue;
+    dialog.setAttribute('data-auto-confirmed', '1');
+    const selector = autoConfirmAccept ? '.ui-modal__confirm' : '.ui-modal__cancel';
+    dialog.querySelector<HTMLButtonElement>(selector)?.click();
+  }
+});
+
 beforeEach(() => {
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  autoConfirmAccept = true;
+  confirmObserver.observe(document.body, { childList: true, subtree: true });
   apiMocks.upsertNode.mockResolvedValue({ ok: true, data: info });
   apiMocks.deleteNode.mockResolvedValue({ ok: true, data: info });
   apiMocks.upsertWay.mockResolvedValue({ ok: true, data: info });
@@ -42,6 +54,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  confirmObserver.disconnect();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
@@ -61,16 +74,16 @@ describe('路网编辑与数据面板', () => {
     expect(document.querySelector('.network-editor-modal__title')?.textContent).toBe('导入路网');
   });
 
-  it('默认浏览态收起，展开进入编辑态并切换节点/道路页签，顶部有导入导出按钮', () => {
+  it('默认收起表单，展开进入表单编辑并切换节点/道路页签，顶部有导入导出按钮', () => {
     const editor = createNetworkEditor();
     document.body.append(editor.element);
     const head = editor.element.querySelector<HTMLButtonElement>('.network-editor__head')!;
     expect(editor.element.classList.contains('is-collapsed')).toBe(true);
-    expect(head.textContent).toContain('浏览态');
+    expect(head.textContent).toContain('表单收起');
 
     head.click();
     expect(editor.element.classList.contains('is-editing')).toBe(true);
-    expect(editor.element.querySelector('.network-editor__mode')?.textContent).toBe('编辑态');
+    expect(editor.element.querySelector('.network-editor__mode')?.textContent).toBe('表单编辑中');
 
     buttonByText(editor.element, '道路').click();
     const nodesPane = editor.element.querySelectorAll<HTMLElement>('.network-editor__pane')[0]!;
@@ -127,8 +140,9 @@ describe('路网编辑与数据面板', () => {
     );
     expect(onNetworkChanged).not.toHaveBeenCalled();
 
-    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    autoConfirmAccept = false;
     buttonByText(editor.element, '删除节点').click();
+    await new Promise((r) => setTimeout(r, 20));
     expect(apiMocks.deleteNode).toHaveBeenCalledTimes(1);
   });
 

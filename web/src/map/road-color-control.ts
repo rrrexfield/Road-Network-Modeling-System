@@ -18,6 +18,8 @@ export interface RoadColorControlHandle {
   getMode(): RoadColorMode;
   setMode(mode: RoadColorMode): void;
   setTrafficHour(hour: number, active?: boolean): void;
+  /** 同步权重面板的「拥堵时间槽」开关，关闭时提示当前按基线 1× 着色。 */
+  setCongestionEnabled(enabled: boolean): void;
   setTrafficStatus(status: TrafficStatus, slotMinutes?: number): void;
   dispose(): void;
 }
@@ -46,8 +48,9 @@ function renderLegend(host: HTMLElement, items: readonly RoadColorLegendItem[]):
     ...items.map((item) => {
       const row = element('span', 'road-color-control__legend-item');
       const swatch = element('i', 'road-color-control__swatch');
-      const [red, green, blue] = item.color;
-      swatch.style.backgroundColor = `rgb(${red} ${green} ${blue})`;
+      const [red, green, blue, alpha] = item.color;
+      const alphaText = typeof alpha === 'number' ? (Math.max(0, Math.min(255, alpha)) / 255).toFixed(3) : '1';
+      swatch.style.backgroundColor = `rgba(${red} ${green} ${blue} / ${alphaText})`;
       row.append(swatch, element('span', 'road-color-control__legend-label', item.label));
       return row;
     }),
@@ -64,6 +67,7 @@ export function createRoadColorControl(
   let hour = Math.min(24, Math.max(0, options.initialTrafficHour ?? 8.5));
   let playhead = hour;
   let trafficActive = false;
+  let congestionEnabled = true;
   let rate = 1;
   let playing = false;
   let rafId = 0;
@@ -200,6 +204,7 @@ export function createRoadColorControl(
         : '秒/公里，随当前权重配置变化';
     } else if (trafficStatus === 'loading') note.textContent = '拥堵时段数据加载中…';
     else if (trafficStatus === 'unavailable') note.textContent = '拥堵时段数据不可用';
+    else if (!congestionEnabled) note.textContent = '权重面板已关闭「拥堵时间槽」，当前按基线 1× 着色';
     else if (trafficActive) note.textContent = `按 D 的 ${slotMinutes} 分钟拥堵时间槽着色`;
     else note.textContent = `按 ${formatTrafficHour(hour)} 拥堵预览；播放或拖动即启用时段回放`;
   }
@@ -211,6 +216,7 @@ export function createRoadColorControl(
       button.setAttribute('aria-pressed', String(active));
     }
     renderLegend(legend, legendForRoadColorMode(mode));
+    legendTitle.textContent = mode === 'congestion' ? '图例（通行时间倍数）' : '图例';
     syncPlayback();
     root.dataset.mode = mode;
   }
@@ -227,6 +233,10 @@ export function createRoadColorControl(
       mode = next;
       if (mode !== 'congestion' && playing) pause(true);
       sync();
+    },
+    setCongestionEnabled(enabled: boolean): void {
+      congestionEnabled = enabled;
+      syncPlayback();
     },
     setTrafficHour(nextHour, active = true): void {
       if (playing) pause(false);

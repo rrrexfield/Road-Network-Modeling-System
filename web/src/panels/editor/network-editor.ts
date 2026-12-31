@@ -21,6 +21,7 @@ import {
   parseSafeInteger,
   parseWayForm,
 } from './network-edit-model.js';
+import { confirmDialog, isDialogOpen, toast } from '../../ui-feedback.js';
 import './network-editor.css';
 
 export type NetworkPickMode = 'node' | 'way';
@@ -37,6 +38,10 @@ export type NetworkSelection =
 export interface NetworkEditorHandle {
   element: HTMLElement;
   setNetworkInfo(info: NetworkGenerationInfo): void;
+  setExpanded(expanded: boolean): void;
+  openImport(): void;
+  openExport(): void;
+  isModalOpen(): boolean;
   getPickMode(): NetworkPickMode | null;
   captureMapCoordinate(lon: number, lat: number): Promise<void>;
   captureRoad(feature: RoadFeature): Promise<void>;
@@ -110,8 +115,8 @@ export function createNetworkEditor(options: NetworkEditorOptions = {}): Network
   const head = element('button', 'network-editor__head');
   head.type = 'button';
   head.setAttribute('aria-expanded', 'false');
-  const title = element('span', 'network-editor__title', '路网编辑与数据');
-  const modeBadge = element('span', 'network-editor__mode', '浏览态');
+  const title = element('span', 'network-editor__title', '按 ID 精确编辑表单');
+  const modeBadge = element('span', 'network-editor__mode', '表单收起');
   const chevron = element('span', 'network-editor__chevron', '▸');
   head.append(title, modeBadge, chevron);
 
@@ -174,9 +179,9 @@ export function createNetworkEditor(options: NetworkEditorOptions = {}): Network
   const wayGrid = element('div', 'network-editor__grid network-editor__grid--way');
   wayGrid.append(
     field('道路 ID', wayIdInput),
-    field('道路等级 highway', wayHighway),
+    field('道路等级', wayHighway),
     field('道路名称', wayNameInput),
-    field('节点序列 nds（逗号或空格分隔）', wayNdsInput),
+    field('途经节点 ID 列表（逗号或空格分隔；也可直接用上方画布画路）', wayNdsInput),
   );
   const wayActions = element('div', 'network-editor__actions');
   const wayPick = button('network-editor__pick', '地图选路');
@@ -185,7 +190,7 @@ export function createNetworkEditor(options: NetworkEditorOptions = {}): Network
   wayActions.append(wayPick, waySave, wayDelete);
   wayPane.append(wayActions, wayGrid);
 
-  const status = element('p', 'network-editor__status', '展开后进入编辑态');
+  const status = element('p', 'network-editor__status', '展开后可填写表单保存，或直接使用上方画布工具');
   status.setAttribute('role', 'status');
   body.append(tabs, nodePane, wayPane, status);
   if (options.actionsContainer !== undefined) options.actionsContainer.append(quickActions);
@@ -353,14 +358,16 @@ export function createNetworkEditor(options: NetworkEditorOptions = {}): Network
     root.classList.toggle('is-collapsed', collapsed);
     root.classList.toggle('is-editing', expanded);
     head.setAttribute('aria-expanded', String(expanded));
-    modeBadge.textContent = expanded ? '编辑态' : '浏览态';
+    modeBadge.textContent = expanded ? '表单编辑中' : '表单收起';
     chevron.textContent = expanded ? '▾' : '▸';
     if (!expanded) {
       setPickMode(null);
       if (selection !== null) setSelection(null);
       closeModal();
       pickToken += 1;
-      if (!busy) setPanelStatus('已退出编辑态，当前为浏览态');
+    }
+    if (!busy) {
+      setPanelStatus(expanded ? '表单已展开：保存后立即重建并生效' : '表单已收起，可直接使用上方画布工具编辑');
     }
   }
 
@@ -383,7 +390,7 @@ export function createNetworkEditor(options: NetworkEditorOptions = {}): Network
     setPickMode(pickMode === 'way' ? null : 'way');
   });
 
-  nodeSave.addEventListener('click', () => {
+  nodeSave.addEventListener('click', async () => {
     const parsed = parseNodeForm({
       id: nodeIdInput.value,
       lon: nodeLonInput.value,
@@ -393,39 +400,52 @@ export function createNetworkEditor(options: NetworkEditorOptions = {}): Network
       setPanelStatus(parsed.message, 'error');
       return;
     }
-    if (!window.confirm(`确认保存节点 ${parsed.value.nodeId}？已存在节点将被移动或更新。`)) return;
+    const ok = await confirmDialog({
+      title: '保存节点',
+      body: `确认保存节点 ${parsed.value.nodeId}？已存在的节点会被移动或更新（仅写入内存）。`,
+      confirmText: '保存节点',
+    });
+    if (!ok) return;
     setBusy(true);
     setPanelStatus(`正在保存节点 ${parsed.value.nodeId}…`, 'pending');
     void upsertNode(parsed.value.nodeId, parsed.value.payload).then((result) => {
       setBusy(false);
       if (!result.ok) {
         setPanelStatus(`保存失败：${result.message}`, 'error');
+        toast(`保存失败：${result.message}`, 'error');
         return;
       }
       mutationDone(`已保存节点 ${parsed.value.nodeId}`, result.data);
     });
   });
 
-  nodeDelete.addEventListener('click', () => {
+  nodeDelete.addEventListener('click', async () => {
     const nodeId = parseSafeInteger(nodeIdInput.value);
     if (nodeId === null) {
       setPanelStatus('节点 ID 必须是安全整数', 'error');
       return;
     }
-    if (!window.confirm(`确认删除节点 ${nodeId}？仍被道路引用的节点无法删除。`)) return;
+    const ok = await confirmDialog({
+      title: '删除节点',
+      body: `确认删除节点 ${nodeId}？仍被道路引用的节点会被服务端拒绝（409）。`,
+      confirmText: '删除节点',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     setPanelStatus(`正在删除节点 ${nodeId}…`, 'pending');
     void deleteNode(nodeId).then((result) => {
       setBusy(false);
       if (!result.ok) {
         setPanelStatus(`删除失败：${result.message}`, 'error');
+        toast(`删除失败：${result.message}`, 'error');
         return;
       }
       mutationDone(`已删除节点 ${nodeId}`, result.data);
     });
   });
 
-  waySave.addEventListener('click', () => {
+  waySave.addEventListener('click', async () => {
     const parsed = parseWayForm({
       id: wayIdInput.value,
       highway: wayHighway.value,
@@ -436,32 +456,45 @@ export function createNetworkEditor(options: NetworkEditorOptions = {}): Network
       setPanelStatus(parsed.message, 'error');
       return;
     }
-    if (!window.confirm(`确认保存道路 ${parsed.value.wayId}？已有道路将被整体覆盖。`)) return;
+    const ok = await confirmDialog({
+      title: '保存道路',
+      body: `确认保存道路 ${parsed.value.wayId}？已有道路将被整体覆盖（仅写入内存）。`,
+      confirmText: '保存道路',
+    });
+    if (!ok) return;
     setBusy(true);
     setPanelStatus(`正在保存道路 ${parsed.value.wayId}…`, 'pending');
     void upsertWay(parsed.value.wayId, parsed.value.payload).then((result) => {
       setBusy(false);
       if (!result.ok) {
         setPanelStatus(`保存失败：${result.message}`, 'error');
+        toast(`保存失败：${result.message}`, 'error');
         return;
       }
       mutationDone(`已保存道路 ${parsed.value.wayId}`, result.data);
     });
   });
 
-  wayDelete.addEventListener('click', () => {
+  wayDelete.addEventListener('click', async () => {
     const wayId = parseSafeInteger(wayIdInput.value);
     if (wayId === null) {
       setPanelStatus('道路 ID 必须是安全整数', 'error');
       return;
     }
-    if (!window.confirm(`确认删除道路 ${wayId}？`)) return;
+    const ok = await confirmDialog({
+      title: '删除道路',
+      body: `确认删除道路 ${wayId}？删除后可通过「撤回上次提交」恢复。`,
+      confirmText: '删除道路',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     setPanelStatus(`正在删除道路 ${wayId}…`, 'pending');
     void deleteWay(wayId).then((result) => {
       setBusy(false);
       if (!result.ok) {
         setPanelStatus(`删除失败：${result.message}`, 'error');
+        toast(`删除失败：${result.message}`, 'error');
         return;
       }
       mutationDone(`已删除道路 ${wayId}`, result.data);
@@ -497,16 +530,19 @@ export function createNetworkEditor(options: NetworkEditorOptions = {}): Network
     }
   }
 
-  importButton.addEventListener('click', () => {
+  importButton.addEventListener('click', async () => {
     const format = importFormat.value as NetworkImportFormat;
     const file = importFile.files?.[0];
     if (file === undefined) {
       setModalStatus('请先选择要导入的文件', 'error');
       return;
     }
-    if (
-      !window.confirm(`确认用 ${file.name} 替换当前内存路网？此操作会重建拓扑，建议先导出备份。`)
-    ) {
+    const ok = await confirmDialog({
+      title: '导入并替换当前路网',
+      body: `确认用「${file.name}」替换当前内存路网？会在后台重建拓扑；如需备份建议先导出当前路网。`,
+      confirmText: '确认导入',
+    });
+    if (!ok) {
       return;
     }
     setBusy(true);
@@ -554,9 +590,14 @@ export function createNetworkEditor(options: NetworkEditorOptions = {}): Network
   modalClose.addEventListener('click', closeModal);
   backdrop.addEventListener('click', closeModal);
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key !== 'Escape') return;
-    if (!modal.hidden) closeModal();
-    else if (pickMode !== null) setPickMode(null);
+    if (event.key !== 'Escape' || isDialogOpen()) return;
+    if (!modal.hidden) {
+      event.stopPropagation();
+      closeModal();
+    } else if (pickMode !== null) {
+      event.stopPropagation();
+      setPickMode(null);
+    }
   };
   document.addEventListener('keydown', onKeyDown);
 
@@ -567,6 +608,10 @@ export function createNetworkEditor(options: NetworkEditorOptions = {}): Network
   return {
     element: root,
     setNetworkInfo: applyInfo,
+    setExpanded: (expanded: boolean) => setExpanded(expanded),
+    openImport: () => openModal('import'),
+    openExport: () => openModal('export'),
+    isModalOpen: () => !modal.hidden,
     getPickMode: () => pickMode,
     async captureMapCoordinate(lon, lat): Promise<void> {
       if (pickMode !== 'node' || !Number.isFinite(lon) || !Number.isFinite(lat)) return;

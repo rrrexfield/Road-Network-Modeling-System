@@ -2,7 +2,13 @@ import type {
   CongestionProfile,
   HealthResponse,
   IntersectionTurns,
+  ModalWarmupStatus,
   NearestIntersectionResponse,
+  NearestNetworkNodeResponse,
+  NetworkBatchOperation,
+  NetworkEditResponse,
+  NetworkNodeDetail,
+  NetworkWayDetail,
   PathResponse,
   RoadFeatureCollection,
   SetIntersectionTurnsResponse,
@@ -277,9 +283,14 @@ async function readErrorMessage(res: Response, fallback: string): Promise<string
  *
  * @throws 服务端已应答但状态码为错误时抛 `ApiHttpError`；网络层失败会先重试。
  */
-export async function fetchNetworkByMode(mode: TravelMode): Promise<RoadFeatureCollection> {
+export async function fetchNetworkByMode(
+  mode: TravelMode,
+  options?: { signal?: AbortSignal },
+): Promise<RoadFeatureCollection> {
   return retryWhenServerNotReady(async () => {
-    const res = await fetch(`/api/network?mode=${mode}`);
+    const res = await fetch(`/api/network?mode=${mode}`, {
+      ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+    });
     if (!res.ok) {
       throw new ApiHttpError(res.status, await readErrorMessage(res, `获取 ${mode} 路网失败`));
     }
@@ -428,4 +439,74 @@ export async function setIntersectionTurns(
       message: error instanceof Error ? error.message : '保存路口禁转失败',
     };
   }
+}
+
+/** 查询后台模态预热状态（用于首次加载进度提示）。 */
+export async function fetchModalStatus(): Promise<ModalWarmupStatus> {
+  const res = await fetch('/api/modal-status');
+  if (!res.ok) {
+    throw new ApiHttpError(res.status, await readErrorMessage(res, '读取预热状态失败'));
+  }
+  return (await res.json()) as ModalWarmupStatus;
+}
+
+/** 提交一批原子编辑操作：整批一次重建、一次 generation 递增；失败整批回滚。 */
+export async function postNetworkBatch(
+  operations: NetworkBatchOperation[],
+  options?: { signal?: AbortSignal },
+): Promise<NetworkEditResponse> {
+  const res = await fetch('/api/network/batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ operations }),
+    ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+  });
+  if (!res.ok) {
+    throw new ApiHttpError(res.status, await readErrorMessage(res, '批量编辑提交失败'));
+  }
+  return (await res.json()) as NetworkEditResponse;
+}
+
+/** 读取节点详情与引用道路（404 抛 ApiHttpError）。 */
+export async function fetchNodeDetail(
+  nodeId: number,
+  options?: { signal?: AbortSignal },
+): Promise<NetworkNodeDetail> {
+  const res = await fetch(`/api/network/nodes/${encodeURIComponent(nodeId)}`, {
+    ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+  });
+  if (!res.ok) {
+    throw new ApiHttpError(res.status, await readErrorMessage(res, `读取节点 ${nodeId} 失败`));
+  }
+  return (await res.json()) as NetworkNodeDetail;
+}
+
+/** 读取道路详情与折点坐标（404 抛 ApiHttpError）。 */
+export async function fetchWayDetail(
+  wayId: number,
+  options?: { signal?: AbortSignal },
+): Promise<NetworkWayDetail> {
+  const res = await fetch(`/api/network/ways/${encodeURIComponent(wayId)}`, {
+    ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+  });
+  if (!res.ok) {
+    throw new ApiHttpError(res.status, await readErrorMessage(res, `读取道路 ${wayId} 失败`));
+  }
+  return (await res.json()) as NetworkWayDetail;
+}
+
+/** 取坐标附近最近的任意节点（不限路口度）；超阈值（404）返回 null。 */
+export async function fetchNearestNode(
+  lon: number,
+  lat: number,
+  maxDistanceM?: number,
+): Promise<NearestNetworkNodeResponse | null> {
+  const query = new URLSearchParams({ lon: String(lon), lat: String(lat) });
+  if (maxDistanceM !== undefined) query.set('maxDistanceM', String(maxDistanceM));
+  const res = await fetch(`/api/network/nodes/nearest?${query.toString()}`);
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new ApiHttpError(res.status, await readErrorMessage(res, '查询最近节点失败'));
+  }
+  return (await res.json()) as NearestNetworkNodeResponse;
 }

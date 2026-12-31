@@ -107,3 +107,22 @@ describe('路网着色与拥堵时段回放', () => {
     control.dispose();
   });
 });
+
+describe('拥堵图例与拥堵开关提示', () => {
+  it('图例色块保留透明度与地图一致，拥堵系数关闭时给出明确说明', () => {
+    const control = createRoadColorControl({ initialMode: 'congestion' });
+    document.body.append(control.element);
+    control.setTrafficStatus('ready', 30);
+
+    const swatches = [...control.element.querySelectorAll<HTMLElement>('.road-color-control__swatch')];
+    expect(swatches).toHaveLength(3);
+    expect(swatches[0]!.style.backgroundColor).toContain('0.58');
+    expect(control.element.querySelector('.road-color-control__legend')?.textContent).toContain('畅通');
+
+    control.setCongestionEnabled(false);
+    expect(control.element.querySelector('.road-color-control__note')?.textContent).toContain('基线 1×');
+    control.setCongestionEnabled(true);
+    expect(control.element.querySelector('.road-color-control__note')?.textContent).not.toContain('基线 1×');
+    control.dispose();
+  });
+});

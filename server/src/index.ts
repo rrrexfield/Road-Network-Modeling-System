@@ -130,6 +130,8 @@ async function main(): Promise<void> {
   
 
   await app.listen({ port: PORT, host: '127.0.0.1' });
+  // 启动后后台预热四模态路网图与默认汽车路径图（worker 执行，不阻塞主线程；MODAL_PREWARM=0 关闭）。
+  if (process.env.MODAL_PREWARM !== '0') void modal.prewarm();
 }
 
 main().catch((err) => {

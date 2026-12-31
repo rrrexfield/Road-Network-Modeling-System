@@ -160,7 +160,8 @@ body {
    两者原本各自写死 top 偏移(92px / 312px),转向编辑器一展开就压到选路卡上。 */
 .left-stack {
   position: fixed;
-  top: 92px;
+  top: 96px;
+  bottom: 176px;
   left: 16px;
   z-index: 20;
   display: flex;
@@ -168,8 +169,8 @@ body {
   align-items: flex-start;
   gap: 10px;
   width: min(390px, calc(100vw - 32px));
-  /* 下边界避开左下角的交通模式条(底 52px + 自身高度)。 */
-  max-height: calc(100vh - 244px);
+  /* 下边界避开左下角的交通模式条，防止精确表单展开时压进模态控件。 */
+  max-height: none;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
@@ -257,7 +258,8 @@ body {
 #hud-status {
   position: absolute;
   left: 16px;
-  right: 16px;
+  /* 右端避开 MapLibre attribution（右下角约 350px 宽），长性能文本不再被视口右缘截断。 */
+  right: 372px;
   bottom: 16px;
   z-index: 10;
   display: flex;
@@ -276,11 +278,39 @@ body {
   min-width: 0;
 }
 
+#chip-performance {
+  overflow: hidden;
+}
+
 .performance-chip__text {
   display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1200px) {
+  #hud-status {
+    right: 16px;
+  }
+  #chip-performance {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  #chip-basemap,
+  #chip-ws {
+    display: none;
+  }
+}
+
+/* 超窄屏把底部空间完整让给 MapLibre 版权信息，诊断徽标不遮挡 attribution。 */
+@media (max-width: 520px) {
+  #hud-status {
+    display: none;
+  }
 }
 
 /* 右侧分析面板:避开右上导航控件与右下 attribution,各分区独立滚动 */
@@ -288,15 +318,16 @@ body {
   position: absolute;
   top: 92px;
   right: 16px;
-  /* 为右下角路网着色控件留出空间。 */
-  bottom: 232px;
+  /* 与右下角路网着色控件顶边（约 227px）留出清晰间距。 */
+  bottom: 244px;
   z-index: 20;
-  width: min(540px, calc(100vw - 32px));
+  width: min(420px, calc(100vw - 32px));
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 9px;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   pointer-events: none;
@@ -306,7 +337,8 @@ body {
 .side-section {
   display: flex;
   flex-direction: column;
-  flex: 1 1 0;
+  /* 展开分区按内容自然增高，外层 #side-panels 统一滚动，避免两个等高小窗各自内滚。 */
+  flex: 0 0 auto;
   min-height: 0;
   width: 100%;
   overflow: hidden;
@@ -394,20 +426,19 @@ body {
 }
 
 .side-section__body {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: none;
   margin-top: 0;
   padding: 10px;
-  overflow-y: auto;
+  overflow: visible;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 
-.side-section__body::-webkit-scrollbar {
+#side-panels::-webkit-scrollbar {
   width: 7px;
 }
 
-.side-section__body::-webkit-scrollbar-thumb {
+#side-panels::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.14);
   border: 2px solid transparent;
   border-radius: 999px;
@@ -451,8 +482,17 @@ body {
 
 #side-panels .gis-stats .gis-kpis,
 #side-panels .gis-stats .gis-kpis--compact {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
+  gap: 8px;
+}
+
+#side-panels .gis-stats .gis-kpi__value {
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+#side-panels .gis-stats .gis-kpi__hint {
+  white-space: nowrap;
 }
 
 #side-panels .gis-stats {
@@ -510,7 +550,7 @@ body {
 
 /* 拥堵回放控件更高，展开时给右侧分析面板让出底部空间。 */
 :root[data-road-color-mode='congestion'] #side-panels {
-  bottom: 284px;
+  bottom: 296px;
 }
 
 @media (max-width: 900px) {
@@ -819,6 +859,12 @@ body {
   border-color: var(--ui-gold-soft);
 }
 
+:root:is([data-theme='white'], [data-theme='normal']) #side-panels .gis-stats .gis-card,
+:root:is([data-theme='white'], [data-theme='normal']) #side-panels .gis-stats .gis-kpi,
+:root:is([data-theme='white'], [data-theme='normal']) #side-panels .gis-stats .gis-placeholder {
+  background: var(--ui-surface);
+}
+
 :root:is([data-theme='white'], [data-theme='normal']) .side-section__toggle:hover {
   background: var(--ui-surface);
   color: var(--ui-gold);
@@ -866,5 +912,188 @@ body {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---- 工作模式整合（四模式互斥显隐 + 响应式避让） ---- */
+.left-stack[hidden],
+.path-select[hidden],
+.canvas-editor[hidden],
+.turn-editor[hidden],
+.network-editor[hidden] {
+  display: none !important;
+}
+
+.left-stack > .canvas-editor,
+.left-stack > .network-editor {
+  position: static;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#app .left-stack > .network-editor,
+#app .left-stack > .path-select,
+#app .left-stack > .turn-editor {
+  width: 100%;
+}
+
+#app[data-workspace-mode='edit'] .network-editor {
+  opacity: 0.94;
+}
+
+@media (max-width: 1280px) {
+  #side-panels {
+    width: min(380px, calc(100vw - 32px));
+  }
+  #app .left-stack {
+    bottom: 186px;
+  }
+  #hud-top p {
+    display: none;
+  }
+  .workspace-bar {
+    max-width: calc(100vw - 360px);
+  }
+}
+
+@media (max-width: 900px) {
+  .left-stack {
+    left: 12px;
+    right: 12px;
+    bottom: auto;
+    width: auto;
+    top: 64px;
+    max-height: 50vh;
+  }
+  #hud-top {
+    top: 64px;
+    left: auto;
+    right: 12px;
+    min-width: 0;
+    padding: 8px 10px;
+  }
+  #hud-top h1 {
+    display: none;
+  }
+  #map-scale {
+    left: 12px;
+  }
+  .search-replay {
+    max-width: calc(100vw - 24px);
+  }
+}
+
+/* 回放模式只看轨迹：收起左右下角的路网着色/模态控件，避免与回放条重叠 */
+#app[data-workspace-mode='replay'] .mode-control,
+#app[data-workspace-mode='replay'] .road-color-control {
+  display: none;
+}
+#app[data-workspace-mode='replay'] #map-scale {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  #app .workspace-bar-wrap {
+    left: 8px;
+    right: 8px;
+    transform: none;
+    max-width: none;
+    align-items: center;
+  }
+
+  #app .workspace-bar {
+    width: 100%;
+    box-sizing: border-box;
+    max-width: 100%;
+    justify-content: center;
+    flex-wrap: nowrap;
+    gap: 3px;
+    padding: 4px 5px;
+  }
+
+  #app .workspace-bar__modes,
+  #app .workspace-bar__actions {
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  #app .workspace-bar__mode,
+  #app .workspace-bar__action {
+    padding: 5px 6px;
+    font-size: 12px;
+    min-width: 0;
+  }
+
+  #app .workspace-bar__sep {
+    display: none;
+  }
+
+  #hud-top,
+  #map-scale {
+    display: none !important;
+  }
+
+  #app #side-panels {
+    top: auto;
+    bottom: 232px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-height: 100px;
+    flex-direction: row;
+    justify-content: flex-end;
+    align-items: flex-end;
+    gap: 8px;
+  }
+
+  #app #side-panels .side-section {
+    min-width: 132px;
+    max-width: 48%;
+    max-height: 100px;
+    overflow-y: auto;
+  }
+
+  #app .mode-control {
+    left: 12px;
+    bottom: 52px;
+    width: 142px;
+    padding: 8px;
+  }
+
+  #app .mode-control__title {
+    font-size: 12px;
+    margin-bottom: 6px;
+    padding-bottom: 5px;
+  }
+
+  #app .mode-control__buttons {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  #app .mode-control__status {
+    font-size: 10px;
+  }
+
+  #app .road-color-control {
+    right: 12px;
+    bottom: 52px;
+    width: 198px;
+  }
+
+  #app .road-color-control__legend-section {
+    display: none;
+  }
+
+  #app .help-drawer {
+    top: 60px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+  }
+
+  #app .theme-control {
+    display: none;
   }
 }

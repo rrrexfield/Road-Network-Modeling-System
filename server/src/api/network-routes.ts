@@ -15,6 +15,7 @@
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type {
+  NetworkBatchOperation,
   NetworkEditResponse,
   NetworkExportFormat,
   NetworkGenerationInfo,
@@ -146,11 +147,49 @@ function toByteChunks(body: unknown): AsyncIterable<Uint8Array> | null {
   return null;
 }
 
-/** 注册作业四导入/导出/编辑路由。`broadcast` 用于变更成功后推送 WS `network-updated`。 */
+/** 校验批量操作请求体：返回规范化后的操作数组或 null（由路由返回 400）。 */
+export function parseBatchOperations(body: unknown): NetworkBatchOperation[] | null {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
+  const raw = body as { operations?: unknown };
+  if (!Array.isArray(raw.operations) || raw.operations.length === 0 || raw.operations.length > 1000) {
+    return null;
+  }
+  const result: NetworkBatchOperation[] = [];
+  for (const item of raw.operations) {
+    if (typeof item !== 'object' || item === null) return null;
+    const op = item as { op?: unknown; nodeId?: unknown; wayId?: unknown; input?: unknown };
+    if (op.op === 'upsertNode') {
+      if (typeof op.nodeId !== 'number' || !Number.isSafeInteger(op.nodeId)) return null;
+      const input = parseNodeUpsertBody(op.input);
+      if (input === null) return null;
+      result.push({ op: 'upsertNode', nodeId: op.nodeId, input });
+    } else if (op.op === 'deleteNode') {
+      if (typeof op.nodeId !== 'number' || !Number.isSafeInteger(op.nodeId)) return null;
+      result.push({ op: 'deleteNode', nodeId: op.nodeId });
+    } else if (op.op === 'upsertWay') {
+      if (typeof op.wayId !== 'number' || !Number.isSafeInteger(op.wayId)) return null;
+      const input = parseWayUpsertBody(op.input);
+      if (input === null) return null;
+      result.push({ op: 'upsertWay', wayId: op.wayId, input });
+    } else if (op.op === 'deleteWay') {
+      if (typeof op.wayId !== 'number' || !Number.isSafeInteger(op.wayId)) return null;
+      result.push({ op: 'deleteWay', wayId: op.wayId });
+    } else {
+      return null;
+    }
+  }
+  return result;
+}
+
+/**
+ * 注册作业四导入/导出/编辑路由。
+ * `broadcast` 在变更成功后推送 WS `network-updated`；`broadcastUpdating` 在后台重建开始时推送 `network-updating`。
+ */
 export async function registerNetworkRoutes(
   app: FastifyInstance,
   runtime: NetworkRuntime,
   broadcast: (info: NetworkGenerationInfo) => void,
+  broadcastUpdating?: (info: NetworkGenerationInfo) => void,
 ): Promise<void> {
   // 导入 OSM XML 需要把原始请求流交给 C 的流式解析器，不做整包缓冲。
   app.addContentTypeParser(
@@ -159,6 +198,87 @@ export async function registerNetworkRoutes(
       done(null, payload);
     },
   );
+
+  const runEdit = async <T>(
+    reply: FastifyReply,
+    action: () => Promise<T>,
+  ): Promise<T | FastifyReply> => {
+    broadcastUpdating?.(runtime.summary());
+    try {
+      const result = await action();
+      return result;
+    } catch (error) {
+      const mapped = failure(error);
+      return sendError(reply, mapped.status, mapped.message);
+    }
+  };
+
+  app.get('/api/network/nodes/nearest', (request, reply) => {
+    const query = request.query as { lon?: unknown; lat?: unknown; maxDistanceM?: unknown };
+    const lon = Number(query.lon);
+    const lat = Number(query.lat);
+    if (
+      typeof query.lon !== 'string' ||
+      typeof query.lat !== 'string' ||
+      !Number.isFinite(lon) ||
+      !Number.isFinite(lat) ||
+      Math.abs(lon) > 180 ||
+      Math.abs(lat) > 90
+    ) {
+      return sendError(reply, 400, 'lon / lat 必须是合法经纬度（经度 ±180、纬度 ±90）');
+    }
+    let maxDistanceM = 25;
+    if (query.maxDistanceM !== undefined) {
+      maxDistanceM = Number(query.maxDistanceM);
+      if (!Number.isFinite(maxDistanceM) || maxDistanceM <= 0 || maxDistanceM > 200) {
+        return sendError(reply, 400, 'maxDistanceM 必须是 0 到 200 之间的正数');
+      }
+    }
+    const found = runtime.findNearestNode(lon, lat, maxDistanceM);
+    if (found === null) {
+      return sendError(reply, 404, `附近 ${maxDistanceM} 米内没有节点，请靠近道路或放大后重试`);
+    }
+    return found;
+  });
+
+  app.get('/api/network/nodes/:nodeId', (request, reply) => {
+    const nodeId = parsePathId((request.params as { nodeId?: unknown }).nodeId);
+    if (nodeId === null) return sendError(reply, 400, 'nodeId 必须是安全整数');
+    try {
+      return runtime.getNodeDetail(nodeId);
+    } catch (error) {
+      const mapped = failure(error);
+      return sendError(reply, mapped.status, mapped.message);
+    }
+  });
+
+  app.get('/api/network/ways/:wayId', (request, reply) => {
+    const wayId = parsePathId((request.params as { wayId?: unknown }).wayId);
+    if (wayId === null) return sendError(reply, 400, 'wayId 必须是安全整数');
+    try {
+      return runtime.getWayDetail(wayId);
+    } catch (error) {
+      const mapped = failure(error);
+      return sendError(reply, mapped.status, mapped.message);
+    }
+  });
+
+  app.post('/api/network/batch', async (request, reply) => {
+    const operations = parseBatchOperations(request.body);
+    if (operations === null) {
+      return sendError(
+        reply,
+        400,
+        '请求体必须为 { operations: [...] }（1–1000 条合法的节点/道路增删改操作）',
+      );
+    }
+    const result = await runEdit(reply, async () => {
+      const summary = await runtime.applyBatchAsync(operations);
+      broadcast(summary);
+      return summary;
+    });
+    return result;
+  });
 
   app.post('/api/import/osm', async (request, reply) => {
     const chunks = toByteChunks(request.body);
@@ -171,7 +291,8 @@ export async function registerNetworkRoutes(
     }
     try {
       const result = await importOsmXml(chunks);
-      const summary = runtime.applyDocument(result.network);
+      broadcastUpdating?.(runtime.summary());
+      const summary = await runtime.applyDocumentAsync(result.network);
       broadcast(summary);
       const response: NetworkImportResponse = {
         ...summary,
@@ -186,10 +307,11 @@ export async function registerNetworkRoutes(
     }
   });
 
-  app.post('/api/import/geojson', (request, reply) => {
+  app.post('/api/import/geojson', async (request, reply) => {
     try {
       const result = importGeoJson(request.body);
-      const summary = runtime.applyDocument(result.network);
+      broadcastUpdating?.(runtime.summary());
+      const summary = await runtime.applyDocumentAsync(result.network);
       broadcast(summary);
       const response: NetworkImportResponse = {
         ...summary,
@@ -204,10 +326,11 @@ export async function registerNetworkRoutes(
     }
   });
 
-  app.post('/api/import/custom', (request, reply) => {
+  app.post('/api/import/custom', async (request, reply) => {
     try {
       const { network } = importCustomNetwork(request.body);
-      const summary = runtime.applyDocument(network);
+      broadcastUpdating?.(runtime.summary());
+      const summary = await runtime.applyDocumentAsync(network);
       broadcast(summary);
       const response: NetworkImportResponse = {
         ...summary,
@@ -253,7 +376,7 @@ export async function registerNetworkRoutes(
     }
   });
 
-  app.put('/api/network/nodes/:nodeId', (request, reply) => {
+  app.put('/api/network/nodes/:nodeId', async (request, reply) => {
     const nodeId = parsePathId((request.params as { nodeId?: unknown }).nodeId);
     if (nodeId === null) return sendError(reply, 400, 'nodeId 必须是安全整数');
     const payload = parseNodeUpsertBody(request.body);
@@ -264,30 +387,24 @@ export async function registerNetworkRoutes(
         '请求体必须为 { lon, lat, tags? }:lon/lat 为合法经纬度,tags 为 { k, v } 字符串数组',
       );
     }
-    try {
-      const response: NetworkEditResponse = runtime.upsertNode(nodeId, payload);
+    return runEdit(reply, async () => {
+      const response: NetworkEditResponse = await runtime.upsertNodeAsync(nodeId, payload);
       broadcast(response);
       return response;
-    } catch (error) {
-      const mapped = failure(error);
-      return sendError(reply, mapped.status, mapped.message);
-    }
+    });
   });
 
-  app.delete('/api/network/nodes/:nodeId', (request, reply) => {
+  app.delete('/api/network/nodes/:nodeId', async (request, reply) => {
     const nodeId = parsePathId((request.params as { nodeId?: unknown }).nodeId);
     if (nodeId === null) return sendError(reply, 400, 'nodeId 必须是安全整数');
-    try {
-      const response: NetworkEditResponse = runtime.deleteNode(nodeId);
+    return runEdit(reply, async () => {
+      const response: NetworkEditResponse = await runtime.deleteNodeAsync(nodeId);
       broadcast(response);
       return response;
-    } catch (error) {
-      const mapped = failure(error);
-      return sendError(reply, mapped.status, mapped.message);
-    }
+    });
   });
 
-  app.put('/api/network/ways/:wayId', (request, reply) => {
+  app.put('/api/network/ways/:wayId', async (request, reply) => {
     const wayId = parsePathId((request.params as { wayId?: unknown }).wayId);
     if (wayId === null) return sendError(reply, 400, 'wayId 必须是安全整数');
     const payload = parseWayUpsertBody(request.body);
@@ -298,26 +415,20 @@ export async function registerNetworkRoutes(
         '请求体必须为 { highway, name?, tags?, nds }:nds 至少 2 个整数节点 ID，tags 值为字符串',
       );
     }
-    try {
-      const response: NetworkEditResponse = runtime.upsertWay(wayId, payload);
+    return runEdit(reply, async () => {
+      const response: NetworkEditResponse = await runtime.upsertWayAsync(wayId, payload);
       broadcast(response);
       return response;
-    } catch (error) {
-      const mapped = failure(error);
-      return sendError(reply, mapped.status, mapped.message);
-    }
+    });
   });
 
-  app.delete('/api/network/ways/:wayId', (request, reply) => {
+  app.delete('/api/network/ways/:wayId', async (request, reply) => {
     const wayId = parsePathId((request.params as { wayId?: unknown }).wayId);
     if (wayId === null) return sendError(reply, 400, 'wayId 必须是安全整数');
-    try {
-      const response: NetworkEditResponse = runtime.deleteWay(wayId);
+    return runEdit(reply, async () => {
+      const response: NetworkEditResponse = await runtime.deleteWayAsync(wayId);
       broadcast(response);
       return response;
-    } catch (error) {
-      const mapped = failure(error);
-      return sendError(reply, mapped.status, mapped.message);
-    }
+    });
   });
 }
