@@ -78,6 +78,8 @@ export interface PathSelectionOptions {
   ) => void;
   /** 读取时段模拟参数；启用后透传 hour/congestion/events 到 /api/path。 */
   getTrafficParams?: () => TrafficQueryOptions;
+  /** 返回 false 时忽略地图点击（确保只有选路工作模式接收选点点击）。 */
+  canHandleMapClick?: () => boolean;
 }
 
 const START_COLOR: [number, number, number, number] = [127, 214, 160, 255];
@@ -119,6 +121,26 @@ function formatCost(value: number, metric: Metric): string {
     return hours > 0 ? `${hours} 小时 ${totalMinutes % 60} 分` : `${totalMinutes} 分钟`;
   }
   return value >= 1000 ? `${(value / 1000).toFixed(2)} km` : `${Math.round(value)} m`;
+}
+
+function polylineLengthMeters(coords: ReadonlyArray<readonly number[]>): number {
+  const rad = Math.PI / 180;
+  let total = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const a0 = coords[i - 1]!;
+    const b0 = coords[i]!;
+    const lon1 = a0[0]!;
+    const lat1 = a0[1]!;
+    const lon2 = b0[0]!;
+    const lat2 = b0[1]!;
+    const dLat = (lat2 - lat1) * rad;
+    const dLon = (lon2 - lon1) * rad;
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2;
+    total += 2 * 6371008.8 * Math.asin(Math.min(1, Math.sqrt(a)));
+  }
+  return total;
 }
 
 export function createPathSelection(options: PathSelectionOptions): PathSelectionHandle {
@@ -187,6 +209,12 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
   clearBtn.className = 'path-select__clear';
   clearBtn.textContent = '清除';
   clearBtn.disabled = true;
+
+  const exampleBtn = document.createElement('button');
+  exampleBtn.type = 'button';
+  exampleBtn.className = 'path-select__clear';
+  exampleBtn.textContent = '示例';
+  exampleBtn.title = '载入武汉示例起终点并立即计算路线';
 
   const metricGroup = document.createElement('div');
   metricGroup.className = 'path-select__metric';
@@ -314,7 +342,7 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
   status.className = 'path-select__status';
   status.textContent = '点击「起终点选路」开始';
 
-  head.append(toggle, clearBtn);
+  head.append(toggle, exampleBtn, clearBtn);
   root.append(title, head, metricGroup, algorithmGroup, crossGroup, sequenceGroup, status);
   (options.container ?? document.getElementById('app') ?? document.body).append(root);
 
@@ -520,14 +548,14 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
         coordinates: result.path.coordinates,
       });
     }
-    const modeText =
-      algorithm === 'astar'
-        ? '·A*原图回放'
-        : requestedMode === undefined
-          ? ''
-          : `·${travelModeLabel(requestedMode)}`;
+    const lengthText =
+      requestedMetric === 'time'
+        ? `最短里程 ${formatCost(polylineLengthMeters(result.path.coordinates), 'distance')} · 预计用时 ${formatCost(result.path.distance, 'time')}`
+        : `最短里程 ${formatCost(result.path.distance, 'distance')}`;
+    const algoLabel = algorithm === 'astar' ? 'A*' : 'Dijkstra';
+    const scopeLabel = requestedMode === undefined ? '基础路网' : travelModeLabel(requestedMode);
     updateStatus(
-      `路径 ${formatCost(result.path.distance, requestedMetric)}（${requestedMetric === 'time' ? '最快' : '最短'}${modeText}）`,
+      `${lengthText}\n${algoLabel} · ${scopeLabel} · ${result.path.nodeIds.length} 个节点`,
       'ok',
     );
     emit();
@@ -535,6 +563,7 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
 
   function onMapClick(event: MapMouseEvent): void {
     if (!active) return;
+    if (options.canHandleMapClick !== undefined && !options.canHandleMapClick()) return;
     const point: LngLat = [event.lngLat.lng, event.lngLat.lat];
 
     // 已有完整的一对，或还没起点 → 作为新起点
@@ -672,6 +701,15 @@ export function createPathSelection(options: PathSelectionOptions): PathSelectio
   }
 
   toggle.addEventListener('click', () => setActive(!active));
+  exampleBtn.addEventListener('click', () => {
+    if (!active) setActive(true);
+    start = [114.3202642, 30.5904238];
+    end = [114.3272223, 30.5734786];
+    clearBtn.disabled = false;
+    updateStatus('已载入示例起终点，正在计算路线…');
+    emit();
+    void requestRoute();
+  });
   clearBtn.addEventListener('click', () => clear());
   crossToggle.addEventListener('click', () => {
     if (!active) return;

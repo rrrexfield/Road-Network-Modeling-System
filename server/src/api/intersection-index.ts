@@ -54,8 +54,8 @@ export class IntersectionIndex {
   private readonly cells = new Map<string, number[]>();
   /** 节点 ID → 去重后的邻接节点数。 */
   private readonly degrees = new Map<number, number>();
-  /** 节点 ID → 与该节点相连的 Way ID（去重）。 */
-  private readonly wayIds = new Map<number, Set<number>>();
+  /** 节点 ID → 与该节点相连的 Way ID（数组存储，读取时去重，避免每节点常驻 Set 对象开销）。 */
+  private readonly wayIds = new Map<number, number[]>();
 
   constructor(
     private readonly nodes: ReadonlyMap<number, readonly [number, number]>,
@@ -71,11 +71,11 @@ export class IntersectionIndex {
       toSet.add(edge.from);
       neighbors.set(edge.to, toSet);
 
-      const fromWays = this.wayIds.get(edge.from) ?? new Set<number>();
-      fromWays.add(edge.wayId);
+      const fromWays = this.wayIds.get(edge.from) ?? [];
+      fromWays.push(edge.wayId);
       this.wayIds.set(edge.from, fromWays);
-      const toWays = this.wayIds.get(edge.to) ?? new Set<number>();
-      toWays.add(edge.wayId);
+      const toWays = this.wayIds.get(edge.to) ?? [];
+      toWays.push(edge.wayId);
       this.wayIds.set(edge.to, toWays);
     }
     for (const [id, set] of neighbors) {
@@ -146,7 +146,7 @@ export class IntersectionIndex {
     if (best === null) return null;
 
     const point = this.nodes.get(best.nodeId)!;
-    const connectedWayIds = [...(this.wayIds.get(best.nodeId) ?? new Set<number>())].sort(
+    const connectedWayIds = [...new Set(this.wayIds.get(best.nodeId) ?? [])].sort(
       (a, b) => a - b,
     );
     // 道路名去重且保持稳定顺序；无名道路不计入。

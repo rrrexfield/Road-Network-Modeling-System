@@ -3,8 +3,8 @@
   top: 92px;
   left: 16px;
   z-index: 20;
-  width: 232px;
-  padding: 12px;
+  width: min(340px, calc(100vw - 32px));
+  padding: 12px 13px;
   color: #e8edf4;
   font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
   font-size: 12px;
@@ -53,10 +53,18 @@
 }
 
 .path-select__toggle {
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
+  white-space: nowrap;
+}
+
+.path-select__clear {
+  flex: 0 0 auto;
+  min-width: 54px;
+  white-space: nowrap;
 }
 
 .path-select__toggle::before {
@@ -242,7 +250,14 @@
 }
 
 .path-select__status[data-state='ok'] {
-  color: #7fd6a0;
+  white-space: pre-line;
+  padding: 8px 10px;
+  color: #bfe9d1;
+  background: rgba(127, 214, 160, 0.09);
+  border: 1px solid rgba(127, 214, 160, 0.22);
+  border-left: 3px solid #7fd6a0;
+  border-radius: var(--ui-radius-sm);
+  font-weight: 500;
 }
 .path-select__status[data-state='error'] {
   color: #e88;
@@ -253,8 +268,12 @@
 
 @media (max-width: 600px) {
   .path-select {
-    width: 210px;
+    width: min(280px, calc(100vw - 32px));
   }
+}
+
+#app .left-stack > .path-select {
+  width: 100%;
 }
 
 .path-select__algorithm {

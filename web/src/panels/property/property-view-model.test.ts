@@ -26,10 +26,10 @@ describe('toPropertyViewModel', () => {
     expect(toPropertyViewModel(makeFeature({ name: '   ' })).name).toBe('未命名道路');
   });
 
-  it('Way ID 以字符串形式给出', () => {
+  it('道路 ID 以字符串形式给出', () => {
     const vm = toPropertyViewModel(makeFeature({ id: 123456 }));
     expect(vm.wayId).toBe('123456');
-    expect(vm.fields).toEqual([{ label: 'Way ID', value: '123456' }]);
+    expect(vm.fields).toEqual([{ label: '道路 ID', value: '123456' }]);
   });
 
   it('标签区排除 highway 与 name，其余全部保留且不截断', () => {

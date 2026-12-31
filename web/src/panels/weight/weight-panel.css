@@ -98,10 +98,10 @@
 .gis-table__head,
 .gis-table__row {
   display: grid;
-  grid-template-columns: minmax(80px, 1.3fr) minmax(64px, 1fr) 56px 62px minmax(70px, 1fr);
+  grid-template-columns: minmax(60px, 1.15fr) minmax(58px, 1fr) 40px 46px minmax(84px, 1.3fr);
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
+  gap: 4px;
+  padding: 6px 8px;
 }
 
 .gis-table__head {
@@ -151,13 +151,14 @@
 
 .gis-input {
   width: 100%;
-  padding: 3px 6px;
+  box-sizing: border-box;
+  padding: 3px 5px;
   font: inherit;
   font-size: 11.5px;
-  color: var(--gis-text);
+  color: var(--ui-text);
   text-align: right;
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid var(--gis-border);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border-strong);
   border-radius: 4px;
 }
 
@@ -225,7 +226,25 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   cursor: pointer;
+}
+
+.gis-traffic__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gis-traffic__subrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.gis-traffic input[type='checkbox'] {
+  accent-color: var(--ui-gold);
 }
 
 .gis-traffic .gis-range {

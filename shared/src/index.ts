@@ -625,12 +625,58 @@ export interface WayUpsertRequest {
   nds: number[];
 }
 
+/** 批量原子编辑操作（POST /api/network/batch）：整批一次重建、一次提交或整批回滚。 */
+export type NetworkBatchOperation =
+  | { op: 'upsertNode'; nodeId: number; input: NodeUpsertRequest }
+  | { op: 'deleteNode'; nodeId: number }
+  | { op: 'upsertWay'; wayId: number; input: WayUpsertRequest }
+  | { op: 'deleteWay'; wayId: number };
+
+export interface NetworkBatchRequest {
+  operations: NetworkBatchOperation[];
+}
+
+/** 节点详情与引用道路（画布编辑与删除影响范围提示用）。 */
+export interface NetworkNodeDetail {
+  nodeId: number;
+  lon: number;
+  lat: number;
+  tags: { k: string; v: string }[];
+  referencingWays: { wayId: number; name?: string; highway: string }[];
+}
+
+/** 道路详情与折点坐标（positions 为 [lon, lat]，与 nds 一一对应，缺失节点坐标为 null）。 */
+export interface NetworkWayDetail {
+  wayId: number;
+  highway: string;
+  name?: string;
+  tags: Record<string, string>;
+  nds: number[];
+  positions: ([number, number] | null)[];
+}
+
+/** 最近任意节点（不限路口度，供画布点击吸附）。 */
+export interface NearestNetworkNodeResponse {
+  nodeId: number;
+  position: [number, number];
+  distanceMeters: number;
+}
+
+/** 后台模态预热状态。 */
+export interface ModalWarmupStatus {
+  phase: 'idle' | 'warming' | 'ready' | 'error';
+  current: string | null;
+  completed: string[];
+  message?: string;
+}
+
 /** WS 消息信封,type 为判别字段 */
 export type WSMessage =
   | { type: 'hello'; payload: { nodeCount: number; edgeCount: number; wayCount: number } }
   | { type: 'ping'; payload: { t: number } }
   | { type: 'pong'; payload: { t: number } }
-  | { type: 'network-updated'; payload: NetworkGenerationInfo };
+  | { type: 'network-updated'; payload: NetworkGenerationInfo }
+  | { type: 'network-updating'; payload: { generation: number; stage: 'rebuilding' } };
 
 /** highway 等级 → RGBA(0-255),深色底图配色 */
 export const HIGHWAY_COLORS: Record<string, [number, number, number, number]> = {

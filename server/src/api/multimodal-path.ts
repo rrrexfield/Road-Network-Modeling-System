@@ -14,34 +14,19 @@ import type { LoadedNetwork } from '../io/loader.js';
 import { multimodalDijkstra, type ModalLayer, type TransferLink } from '../graph/index.js';
 import { createModeEdgeWeight } from '../weights/index.js';
 import type { ModalRuntimeRegistry } from './modal-runtime.js';
+import { snapToNodeIndexed } from './node-snap-index.js';
 
 /**
  * 把经纬度吸附到最近的图节点。
  *
- * 线性扫描全部节点:武汉数据 62.8 万节点,实测在毫秒级,满足演示需要。
- * 若后续成为瓶颈,可替换为 G3 的空间索引。
+ * 网格索引加速（按图实例 WeakMap 缓存，环扩展 + 下界提前终止），结果与原线性扫描一致。
  */
 export function snapToNode(
   graph: { nodes(): IterableIterator<number>; coordinates(id: number): readonly [number, number] | undefined },
   lon: number,
   lat: number,
 ): number | null {
-  let best: number | null = null;
-  let bestDist = Number.POSITIVE_INFINITY;
-  const cosLat = Math.cos((lat * Math.PI) / 180);
-  for (const id of graph.nodes()) {
-    const c = graph.coordinates(id);
-    if (c === undefined) continue;
-    // c 是 [lat, lon];经度差要乘 cos(lat) 才能和纬度差同尺度比较
-    const dy = c[0] - lat;
-    const dx = (c[1] - lon) * cosLat;
-    const d = dx * dx + dy * dy;
-    if (d < bestDist) {
-      bestDist = d;
-      best = id;
-    }
-  }
-  return best;
+  return snapToNodeIndexed(graph, lon, lat);
 }
 
 /**

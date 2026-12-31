@@ -21,6 +21,7 @@ const ALL_MODE_PICK_HINT = '全量模式没有统一的转向表，请先选择�
 export interface TurnEditorHandle {
   element: HTMLElement;
   setMode(mode: DisplayMode | null): void;
+  setCollapsed(collapsed: boolean): void;
   dispose(): void;
 }
 
@@ -45,6 +46,10 @@ export interface TurnEditorOptions {
   map?: MapLibreLike;
   /** 拾取命中路口后通知宿主（宿主用于聚焦地图 / 打标记）。 */
   onIntersectionSelected?: (info: NearestIntersectionResponse) => void;
+  /** 返回 false 时忽略地图点击（用于工作模式与画路/选路工具互斥）。 */
+  canPickFromMap?: () => boolean;
+  /** 当前为全量/未选模式时提供的「切换到汽车模式」入口。 */
+  onRequestCarMode?: () => void;
 }
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -78,7 +83,7 @@ export function createTurnEditor(options: TurnEditorOptions): TurnEditorHandle {
   nodeInput.type = 'number';
   nodeInput.inputMode = 'numeric';
   nodeInput.value = String(SAMPLE_NODE_ID);
-  nodeInput.placeholder = '路口 Node ID';
+  nodeInput.placeholder = '路口节点 ID';
   const sampleButton = element('button', 'turn-editor__button', '五路口示例');
   sampleButton.type = 'button';
   const loadButton = element('button', 'turn-editor__button is-primary', '加载路口');
@@ -99,7 +104,11 @@ export function createTurnEditor(options: TurnEditorOptions): TurnEditorHandle {
   saveButton.disabled = true;
   actions.append(clearButton, saveButton);
   footer.append(summary, actions);
-  body.append(meta, controls, status, list, footer);
+  const carModeButton = element('button', 'turn-editor__button is-primary', '切换到汽车模式');
+  carModeButton.type = 'button';
+  carModeButton.title = '全量基础路网没有按模态划分的禁转表，切换后可编辑转向';
+  carModeButton.hidden = options.onRequestCarMode === undefined;
+  body.append(meta, controls, carModeButton, status, list, footer);
   root.append(head, body);
 
   let mode: DisplayMode | null | undefined;
@@ -116,6 +125,7 @@ export function createTurnEditor(options: TurnEditorOptions): TurnEditorHandle {
    * 地图点击回调：注册与移除必须使用同一个函数引用。
    */
   const mapClickHandler = (event: { lngLat: { lng: number; lat: number } }): void => {
+    if (options.canPickFromMap !== undefined && !options.canPickFromMap()) return;
     void pickIntersection(event.lngLat.lng, event.lngLat.lat);
   };
 
@@ -251,7 +261,7 @@ export function createTurnEditor(options: TurnEditorOptions): TurnEditorHandle {
       return;
     }
     if (!Number.isSafeInteger(nodeId) || nodeId <= 0) {
-      setStatus('请输入有效的路口 Node ID', 'error');
+      setStatus('请输入有效的路口节点 ID', 'error');
       return;
     }
 
@@ -374,8 +384,10 @@ export function createTurnEditor(options: TurnEditorOptions): TurnEditorHandle {
     nodeInput.disabled = !available;
     loadButton.disabled = !available;
     sampleButton.disabled = !available;
+    carModeButton.hidden = available || options.onRequestCarMode === undefined;
+    carModeButton.style.marginBottom = '8px';
     if (isSwitch) nodeInput.value = '';
-    clearData(available ? '输入路口 Node ID 后加载' : '请选择汽车、步行、骑行或公交模式');
+    clearData(available ? '输入路口节点 ID 后加载' : '请选择汽车、步行、骑行或公交模式');
   }
 
   head.addEventListener('click', () => {
@@ -385,6 +397,7 @@ export function createTurnEditor(options: TurnEditorOptions): TurnEditorHandle {
     nodeInput.value = String(SAMPLE_NODE_ID);
     void load(SAMPLE_NODE_ID);
   });
+  carModeButton.addEventListener('click', () => options.onRequestCarMode?.());
   loadButton.addEventListener('click', () => void load(Number(nodeInput.value)));
   nodeInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') void load(Number(nodeInput.value));
@@ -406,6 +419,7 @@ export function createTurnEditor(options: TurnEditorOptions): TurnEditorHandle {
   return {
     element: root,
     setMode,
+    setCollapsed: (collapsed: boolean) => setCollapsed(collapsed),
     dispose: () => {
       // 移除地图监听:面板销毁后不应再响应地图点击。
       if (mapListenerAttached && options.map !== undefined) {

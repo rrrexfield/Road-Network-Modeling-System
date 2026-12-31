@@ -8,13 +8,7 @@
  * 重运行时按 LRU 淘汰(默认同一时刻只驻留 1 个模态);道路 GeoJSON 序列化结果单独缓存
  * (每模态约 26 MB),使地图切换不必重建图。
  */
-import type {
-  RoadFeature,
-  RoadFeatureCollection,
-  TransferPoint,
-  TravelMode,
-  WayProperties,
-} from '@gisalgo/shared';
+import type { ModalWarmupStatus, TransferPoint, TravelMode } from '@gisalgo/shared';
 import {
   compressTopology,
   createAdjacencyView,
@@ -33,10 +27,20 @@ import {
   collectCompressionProtectedNodes,
   CompressionWayIndex,
   matchTransferConnections,
+  type ModalTopologyResult,
   type NodeAccessReport,
   type TopologyResult,
 } from '../topology/index.js';
 import { IntersectionIndex } from './intersection-index.js';
+import { buildModalRoadFeatures } from './modal-features.js';
+import {
+  runCompressJob,
+  runModalFeaturesJob,
+  runModalTopologyJob,
+  runTransferLinksJob,
+  type JobPriority,
+  type WorkerSnapshotInput,
+} from './network-jobs.js';
 import {
   buildTransferLinks,
   CANDIDATE_RADIUS_METERS,
@@ -82,6 +86,10 @@ export class ModalRuntime {
   private wayIndexCache: CompressionWayIndex | null = null;
   private transferProtectedCache: ReadonlySet<number> | null = null;
   private compressedCache: { version: number; view: CompressionView } | null = null;
+  private compressedPending: {
+    version: number;
+    promise: Promise<{ view: CompressionView; fresh: boolean }>;
+  } | null = null;
 
   constructor(
     readonly mode: TravelMode,
@@ -100,6 +108,10 @@ export class ModalRuntime {
     readonly nodeAccess: NodeAccessReport,
     /** 转换点数据；用于把换乘端点并入压缩保留集。 */
     readonly transferPoints: TransferPointData,
+    private readonly asyncContext?: {
+      snapshotKey: () => string;
+      snapshotInput: () => WorkerSnapshotInput;
+    },
   ) {}
 
   /** 该模态的只读邻接视图；首次访问才构建（轻量：不预计算边长/出入度/紧凑坐标）。 */
@@ -157,19 +169,7 @@ export class ModalRuntime {
       return { view: this.compressedCache.view, fresh: false };
     }
     const startedAt = performance.now();
-    // 禁转绕行可能需要在 via 的**相邻节点掉头**：压缩掉该相邻节点会把这条合法绕行
-    // 从图里抹掉，压缩路径虽仍合法但可能非最优（武汉 walk 实测发现）。这里把 via 的
-    // 一邻域也纳入保留集；这是保守的一跳保护，不声称覆盖多跳绕行掉头。
-    const viaSet = new Set(state.protectedNodeIds);
-    const turnViaNodeIds = new Set(state.protectedNodeIds);
-    for (const edge of this.topology.edges) {
-      if (viaSet.has(edge.from)) turnViaNodeIds.add(edge.to);
-      if (viaSet.has(edge.to)) turnViaNodeIds.add(edge.from);
-    }
-    const protectedNodes = collectCompressionProtectedNodes(this.topology.nodes, {
-      turnViaNodeIds,
-      transferNodeIds: this.transferProtectedNodes(),
-    });
+    const protectedNodes = this.protectedNodesForCompression();
     if (this.wayIndexCache === null) {
       this.wayIndexCache = new CompressionWayIndex(this.topology.ways);
     }
@@ -188,6 +188,63 @@ export class ModalRuntime {
     };
     this.compressedCache = { version: state.version, view };
     return { view, fresh: true };
+  }
+
+  /** 异步构建压缩图视图：计算放在后台 worker，主线程事件循环不被阻塞；同版本并发去重。 */
+  compressedViewAsync(): Promise<{ view: CompressionView; fresh: boolean }> {
+    const state = this.service.getCompressionState();
+    if (this.compressedCache !== null && this.compressedCache.version === state.version) {
+      return Promise.resolve({ view: this.compressedCache.view, fresh: false });
+    }
+    if (this.compressedPending !== null && this.compressedPending.version === state.version) {
+      return this.compressedPending.promise;
+    }
+    if (this.asyncContext === undefined) return Promise.resolve(this.compressedView());
+
+    const protectedNodes = this.protectedNodesForCompression();
+    const snapshotKey = this.asyncContext.snapshotKey();
+    const task = runCompressJob(
+      this.asyncContext.snapshotInput(),
+      snapshotKey,
+      this.topology.nodes,
+      this.topology.edges,
+      this.topology.ways,
+      protectedNodes,
+    ).then(({ graph, protectedNodeCount, buildMs }) => {
+      const view: CompressionView = {
+        graph,
+        stats: graph.stats,
+        turnVersion: state.version,
+        protectedNodeCount,
+        buildMs,
+      };
+      // 若构建期间禁转已更新，不覆盖更新版本的缓存。
+      if (this.service.getCompressionState().version === state.version) {
+        this.compressedCache = { version: state.version, view };
+      }
+      return { view, fresh: true };
+    });
+    this.compressedPending = { version: state.version, promise: task };
+    const cleanup = () => {
+      if (this.compressedPending?.promise === task) this.compressedPending = null;
+    };
+    void task.then(cleanup, cleanup);
+    return task;
+  }
+
+  private protectedNodesForCompression(): ReadonlySet<number> {
+    const state = this.service.getCompressionState();
+    // 禁转绕行可能需要在 via 的相邻节点掉头，把 via 的一邻域也纳入保守保留集。
+    const viaSet = new Set(state.protectedNodeIds);
+    const turnViaNodeIds = new Set(state.protectedNodeIds);
+    for (const edge of this.topology.edges) {
+      if (viaSet.has(edge.from)) turnViaNodeIds.add(edge.to);
+      if (viaSet.has(edge.to)) turnViaNodeIds.add(edge.from);
+    }
+    return collectCompressionProtectedNodes(this.topology.nodes, {
+      turnViaNodeIds,
+      transferNodeIds: this.transferProtectedNodes(),
+    });
   }
 
   private transferProtectedNodes(): ReadonlySet<number> {
@@ -231,6 +288,11 @@ export class ModalRuntimeRegistry {
   private readonly features = new Map<TravelMode, string>();
   private readonly transferLinkCache = new Map<string, TransferLinkEntry[]>();
   private readonly capacity: number;
+  private readonly pendingRuntimes = new Map<TravelMode, Promise<ModalRuntime>>();
+  private readonly pendingFeatures = new Map<TravelMode, Promise<string>>();
+  private snapshotSeq = 0;
+  private warmupState: ModalWarmupStatus = { phase: 'idle', current: null, completed: [] };
+  private prewarmPromise: Promise<void> | null = null;
 
   constructor(
     private network: LoadedNetwork,
@@ -247,9 +309,13 @@ export class ModalRuntimeRegistry {
    */
   replace(network: LoadedNetwork): void {
     this.network = network;
+    this.snapshotSeq += 1;
     this.runtimeCache.clear();
     this.features.clear();
     this.transferLinkCache.clear();
+    this.pendingRuntimes.clear();
+    this.pendingFeatures.clear();
+    this.warmupState = { phase: 'idle', current: null, completed: [] };
   }
 
   /** 派生数据是否包含 Sprint2 字段。 */
@@ -266,19 +332,44 @@ export class ModalRuntimeRegistry {
   runtime(mode: TravelMode): ModalRuntime {
     const cached = this.runtimeCache.get(mode);
     if (cached !== undefined) {
-      // 重新插入到队尾,实现 LRU:最近使用的模态最后被淘汰
-      this.runtimeCache.delete(mode);
-      this.runtimeCache.set(mode, cached);
+      this.touchRuntime(mode, cached);
       return cached;
     }
     const built = this.build(mode);
-    this.runtimeCache.set(mode, built);
-    while (this.runtimeCache.size > this.capacity) {
-      const oldest = this.runtimeCache.keys().next();
-      if (oldest.done === true) break;
-      this.runtimeCache.delete(oldest.value);
+    return this.insertRuntime(mode, built);
+  }
+
+  /**
+   * 异步取模态运行时：拓扑构建在后台 worker 执行，主线程不被秒级构图阻塞；
+   * 同一模态并发请求共享同一个进行中的 Promise。
+   */
+  async runtimeAsync(mode: TravelMode, retriesLeft = 2, priority: JobPriority = 'normal'): Promise<ModalRuntime> {
+    if (!this.ready) throw new Error(this.unavailableReason ?? '派生数据缺少 Sprint2 字段');
+    const cached = this.runtimeCache.get(mode);
+    if (cached !== undefined) {
+      this.touchRuntime(mode, cached);
+      return cached;
     }
-    return built;
+    const pending = this.pendingRuntimes.get(mode);
+    if (pending !== undefined) return pending;
+
+    const key = this.snapshotKey();
+    const task = runModalTopologyJob(this.snapshotInput(), key, mode, priority).then((built) => {
+      // 构建期间若路网被编辑替换，丢弃过期拓扑并按新代次重试。
+      if (this.snapshotKey() !== key) {
+        if (retriesLeft <= 0) throw new Error('路网在模态构建期间发生变更，请重试');
+        return this.runtimeAsync(mode, retriesLeft - 1, priority);
+      }
+      if (this.runtimeCache.has(mode)) return this.runtime(mode);
+      const runtime = this.makeRuntime(mode, built);
+      return this.insertRuntime(mode, runtime);
+    });
+    this.pendingRuntimes.set(mode, task);
+    const cleanup = () => {
+      if (this.pendingRuntimes.get(mode) === task) this.pendingRuntimes.delete(mode);
+    };
+    void task.then(cleanup, cleanup);
+    return task;
   }
 
   /**
@@ -314,9 +405,112 @@ export class ModalRuntimeRegistry {
     if (cached !== undefined) return cached;
     const runtime = this.runtimeCache.get(mode);
     const topology = runtime !== undefined ? runtime.topology : this.buildModalTopology(mode);
-    const json = JSON.stringify(this.buildFeatures(topology));
+    const json = JSON.stringify(buildModalRoadFeatures(this.network.ways, this.network.nodes, topology));
     this.features.set(mode, json);
     return json;
+  }
+
+  /** 异步取模态道路 GeoJSON：未缓存时在后台 worker 构图并序列化，结果缓存于 `features`。 */
+  async featuresJsonAsync(mode: TravelMode, retriesLeft = 2, priority: JobPriority = 'normal'): Promise<string> {
+    const cached = this.features.get(mode);
+    if (cached !== undefined) return cached;
+    if (!this.ready) throw new Error(this.unavailableReason ?? '派生数据缺少 Sprint2 字段');
+    const pending = this.pendingFeatures.get(mode);
+    if (pending !== undefined) return pending;
+
+    const key = this.snapshotKey();
+    const task = runModalFeaturesJob(this.snapshotInput(), key, mode, priority).then((json) => {
+      if (this.snapshotKey() !== key) {
+        if (retriesLeft <= 0) throw new Error('路网在路网图序列化期间发生变更，请重试');
+        return this.featuresJsonAsync(mode, retriesLeft - 1, priority);
+      }
+      this.features.set(mode, json);
+      return json;
+    });
+    this.pendingFeatures.set(mode, task);
+    const cleanup = () => {
+      if (this.pendingFeatures.get(mode) === task) this.pendingFeatures.delete(mode);
+    };
+    void task.then(cleanup, cleanup);
+    return task;
+  }
+
+  /** 后台预热状态（供 GET /api/modal-status 查询与前端进度条显示）。 */
+  getStatus(): ModalWarmupStatus {
+    return {
+      ...this.warmupState,
+      completed: [...this.warmupState.completed],
+    };
+  }
+
+  /**
+   * 启动后后台预热：先串行生成四个模态的道路 GeoJSON（缓存字符串独立于运行时 LRU，不占模态名额），
+   * 再预热默认 `car` 运行时与常用 `car,walk` 换乘连接表。单步失败不中断后续步骤，只记入 message。
+   */
+  prewarm(): Promise<void> {
+    if (this.prewarmPromise !== null) return this.prewarmPromise;
+    if (!this.ready) {
+      this.warmupState = {
+        phase: 'error',
+        current: null,
+        completed: [],
+        message: this.unavailableReason ?? '派生数据缺少 Sprint2 字段',
+      };
+      return Promise.resolve();
+    }
+    const labels: Record<TravelMode, string> = {
+      car: '汽车',
+      walk: '步行',
+      bike: '自行车',
+      bus: '公交',
+    };
+    this.warmupState = { phase: 'warming', current: '预热四模态路网图…', completed: [] };
+    const errors: string[] = [];
+    const key = this.snapshotKey();
+    this.prewarmPromise = (async () => {
+      for (const mode of TRAVEL_MODES) {
+        const label = `${labels[mode]}路网图`;
+        this.warmupState = { ...this.getStatus(), phase: 'warming', current: `正在预热：${label}` };
+        try {
+          await this.featuresJsonAsync(mode, 2, 'low');
+          this.warmupState.completed.push(label);
+        } catch (error) {
+          errors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      this.warmupState = { ...this.getStatus(), phase: 'warming', current: '正在预热：汽车路径图' };
+      try {
+        await this.runtimeAsync('car', 2, 'low');
+        this.warmupState.completed.push('汽车路径图');
+      } catch (error) {
+        errors.push(`汽车路径图: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      try {
+        const linkKey = [...(['car', 'walk'] as const)].sort().join(',');
+        if (!this.transferLinkCache.has(linkKey) && this.snapshotKey() === key) {
+          this.warmupState = { ...this.getStatus(), phase: 'warming', current: '正在预热：换乘连接表' };
+          const links = await runTransferLinksJob(
+            this.snapshotInput(),
+            key,
+            this.network.transferPoints,
+            ['car', 'walk'],
+            {},
+            'low',
+          );
+          if (this.snapshotKey() === key) this.transferLinkCache.set(linkKey, links);
+          this.warmupState.completed.push('换乘连接表');
+        }
+      } catch (error) {
+        errors.push(`换乘连接表: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      this.warmupState = {
+        phase: 'ready',
+        current: null,
+        completed: this.warmupState.completed,
+        ...(errors.length > 0 ? { message: errors.join('；') } : {}),
+      };
+    })();
+    return this.prewarmPromise;
   }
 
   /** 转换点(按模态筛选);直接来自派生文件,不依赖模态图。 */
@@ -372,6 +566,10 @@ export class ModalRuntimeRegistry {
       mode,
       this.network.nodeTags,
     );
+    return this.makeRuntime(mode, modal);
+  }
+
+  private makeRuntime(mode: TravelMode, modal: ModalTopologyResult): ModalRuntime {
     const service = new PersistentTurnService(modal.topology, {
       databasePath: this.options.databasePath,
       dataset: `${this.options.dataset}:${mode}`,
@@ -386,37 +584,36 @@ export class ModalRuntimeRegistry {
       modal.excludedWays,
       modal.nodeAccess,
       this.network.transferPoints,
+      { snapshotKey: () => this.snapshotKey(), snapshotInput: () => this.snapshotInput() },
     );
   }
 
-  /**
-   * 生成该模态的道路要素。
-   *
-   * 只保留**真正参与该模态有向图**的道路:准入通过且至少贡献一条有向边。
-   * 方向未支持的道路虽通过准入,但不产生边,渲染出来会误导为可通行。
-   */
-  private buildFeatures(topology: TopologyResult): RoadFeatureCollection {
-    const edgedWayIds = new Set<number>();
-    for (const edge of topology.edges) edgedWayIds.add(edge.wayId);
-    const features: RoadFeature[] = [];
-    for (const way of this.network.ways) {
-      if (!topology.ways.has(way.id) || !edgedWayIds.has(way.id)) continue;
-      const coordinates: [number, number][] = [];
-      for (const nodeId of way.nds) {
-        const point = this.network.nodes.get(nodeId);
-        if (point === undefined) continue;
-        coordinates.push([point[1], point[0]]);
-      }
-      if (coordinates.length < 2) continue;
-      const properties: WayProperties = { id: way.id, highway: way.highway, tags: way.tags };
-      if (way.name !== undefined) properties.name = way.name;
-      features.push({
-        type: 'Feature',
-        geometry: { type: 'LineString', coordinates },
-        properties,
-      });
+  private touchRuntime(mode: TravelMode, runtime: ModalRuntime): void {
+    this.runtimeCache.delete(mode);
+    this.runtimeCache.set(mode, runtime);
+  }
+
+  private insertRuntime(mode: TravelMode, runtime: ModalRuntime): ModalRuntime {
+    if (this.runtimeCache.has(mode)) return this.runtime(mode);
+    this.runtimeCache.set(mode, runtime);
+    while (this.runtimeCache.size > this.capacity) {
+      const oldest = this.runtimeCache.keys().next();
+      if (oldest.done === true) break;
+      this.runtimeCache.delete(oldest.value);
     }
-    return { type: 'FeatureCollection', features };
+    return runtime;
+  }
+
+  private snapshotKey(): string {
+    return `gen:${this.snapshotSeq}`;
+  }
+
+  private snapshotInput(): WorkerSnapshotInput {
+    return {
+      nodes: this.network.nodes,
+      ways: this.network.ways,
+      nodeTags: this.network.nodeTags,
+    };
   }
 }
 

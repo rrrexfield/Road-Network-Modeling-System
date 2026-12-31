@@ -1,0 +1,169 @@
+.canvas-editor {
+  background: var(--ui-panel-solid);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 10px;
+  box-shadow: var(--ui-shadow);
+  padding: 10px 12px;
+  color: var(--ui-text);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.canvas-editor__tools {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.canvas-editor__tool {
+  appearance: none;
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  border-radius: 7px;
+  padding: 6px 0;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.canvas-editor__tool:hover {
+  border-color: var(--ui-gold);
+}
+
+.canvas-editor__tool.is-active {
+  background: color-mix(in srgb, var(--ui-gold) 16%, transparent);
+  border-color: var(--ui-gold);
+  color: var(--ui-gold);
+  font-weight: 600;
+}
+
+.canvas-editor__hint {
+  color: var(--ui-muted);
+  line-height: 1.5;
+}
+
+.canvas-editor__selected,
+.canvas-editor__finish {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.canvas-editor__selected[hidden],
+.canvas-editor__finish[hidden] {
+  display: none;
+}
+
+.canvas-editor__card-title {
+  color: var(--ui-gold);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.canvas-editor__field-label {
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+
+.canvas-editor__coord {
+  color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-editor__input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 6px;
+  color: var(--ui-text);
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.canvas-editor__row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.canvas-editor__row > .canvas-editor__input {
+  flex: 1 1 120px;
+}
+
+.canvas-editor__btn {
+  appearance: none;
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.canvas-editor__btn:hover:not(:disabled) {
+  border-color: var(--ui-gold);
+}
+
+.canvas-editor__btn.is-primary {
+  background: color-mix(in srgb, var(--ui-gold) 16%, transparent);
+  border-color: var(--ui-gold);
+  color: var(--ui-gold);
+}
+
+.canvas-editor__btn.is-danger {
+  border-color: color-mix(in srgb, var(--ui-bad) 45%, transparent);
+  color: var(--ui-bad);
+}
+
+.canvas-editor__btn:disabled,
+.canvas-editor__tool:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: var(--ui-surface);
+  color: var(--ui-muted);
+  border-color: var(--ui-border);
+}
+
+.canvas-editor__draft {
+  border-top: 1px solid var(--ui-border);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.canvas-editor__summary {
+  color: var(--ui-gold);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-editor__note {
+  color: var(--ui-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.canvas-editor button:focus-visible,
+.canvas-editor input:focus-visible,
+.canvas-editor select:focus-visible {
+  outline: 2px solid var(--ui-gold);
+  outline-offset: 1px;
+}
+
+.canvas-editor__btn.is-primary:disabled {
+  background: var(--ui-surface);
+  color: var(--ui-muted);
+  border-color: var(--ui-border);
+}

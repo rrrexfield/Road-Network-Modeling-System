@@ -143,7 +143,14 @@
 
 .network-editor__button:disabled {
   cursor: default;
-  opacity: 0.46;
+  opacity: 0.55;
+}
+
+.network-editor__button.is-primary:disabled,
+.network-editor__button.is-danger:disabled {
+  color: var(--ui-muted);
+  background: var(--ui-surface);
+  border-color: var(--ui-border);
 }
 
 .network-editor__pane {
@@ -215,18 +222,27 @@
 
 .network-editor__file {
   padding: 3px;
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 .network-editor__file::file-selector-button {
   margin-right: 6px;
-  padding: 2px 7px;
+  padding: 3px 8px;
   color: var(--ui-text);
   font: inherit;
   background: var(--ui-surface);
-  border: 1px solid var(--ui-border);
+  border: 1px solid var(--ui-border-strong);
   border-radius: var(--ui-radius-sm);
   cursor: pointer;
+}
+
+.network-editor__file::file-selector-button:hover {
+  border-color: var(--ui-gold);
+  color: var(--ui-gold);
+}
+
+.network-editor input[type='checkbox'] {
+  accent-color: var(--ui-gold);
 }
 
 .network-editor__actions {

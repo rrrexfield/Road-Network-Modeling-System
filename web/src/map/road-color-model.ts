@@ -53,9 +53,9 @@ const SPEED_LEGEND: readonly RoadColorLegendItem[] = [
 ];
 
 const CONGESTION_LEGEND: readonly RoadColorLegendItem[] = [
-  { label: '≤ 1.15×', color: CONGESTION_OK },
-  { label: '1.15–1.55×', color: CONGESTION_WAIT },
-  { label: '> 1.55×', color: CONGESTION_BAD },
+  { label: '畅通 ≤ 1.15×', color: CONGESTION_OK },
+  { label: '缓行 1.15–1.55×', color: CONGESTION_WAIT },
+  { label: '拥堵 > 1.55×', color: CONGESTION_BAD },
 ];
 
 const HIGHWAY_LEGEND: readonly RoadColorLegendItem[] = [

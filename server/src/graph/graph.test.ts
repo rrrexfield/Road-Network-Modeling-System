@@ -63,4 +63,58 @@ describe('Graph', () => {
     expect(g.hasNode(5)).toBe(false);
     expect([...g.nodes()].sort((a, b) => a - b)).toEqual([1, 2, 3]);
   });
+
+  it('toTransfer / fromTransfer 往返保持大节点 id、坐标、边长与邻接一致', () => {
+    const bigNodes = new Map<number, [number, number]>([
+      [13610599227, [30.592847123, 114.305471987]],
+      [13610599228, [30.593912345, 114.306623456]],
+      [13610599229, [30.591123456, 114.307834567]],
+      [4000000001, [30.594567891, 114.304512345]],
+    ]);
+    const bigEdges: RoadEdge[] = [
+      { id: 900000000001, from: 13610599227, to: 13610599228, wayId: 7000000001 },
+      { id: 900000000002, from: 13610599228, to: 13610599229, wayId: 7000000001 },
+      { id: 900000000003, from: 13610599227, to: 13610599229, wayId: 7000000002 },
+      { id: 900000000004, from: 13610599228, to: 13610599227, wayId: 7000000003 },
+      { id: 900000000005, from: 4000000001, to: 13610599227, wayId: 7000000003 },
+    ];
+    const g = new Graph(bigNodes, bigEdges);
+    const data = g.toTransfer();
+    expect(data.nodeIds).toBeInstanceOf(Float64Array);
+    expect(data.lat).toBeInstanceOf(Float32Array);
+    expect(data.lon).toBeInstanceOf(Float32Array);
+    expect(data.edgeIds).toBeInstanceOf(Float64Array);
+    expect(data.edgeFrom).toBeInstanceOf(Int32Array);
+    expect(data.edgeTo).toBeInstanceOf(Int32Array);
+    expect(data.edgeWayIds).toBeInstanceOf(Float64Array);
+    expect(data.edgeLen).toBeInstanceOf(Float64Array);
+
+    const restored = Graph.fromTransfer(data);
+    expect(restored.nodeCount).toBe(g.nodeCount);
+    expect(restored.edgeCount).toBe(g.edgeCount);
+    expect([...restored.nodes()]).toEqual([...g.nodes()]);
+    expect([...restored.edges()]).toEqual([...g.edges()]);
+    for (const id of bigNodes.keys()) {
+      expect(restored.hasNode(id)).toBe(true);
+      expect(restored.indexOf(id)).toBe(g.indexOf(id));
+      expect(restored.coordinates(id)).toEqual(g.coordinates(id));
+      expect(restored.outEdges(id)).toEqual(g.outEdges(id));
+      expect(restored.outDegree(id)).toBe(g.outDegree(id));
+      expect(restored.inDegree(id)).toBe(g.inDegree(id));
+    }
+    expect(restored.coordinates(999)).toBeUndefined();
+    for (const e of bigEdges) {
+      expect(restored.edge(e.id)).toEqual(g.edge(e.id));
+      expect(restored.edgeLength(e.id)).toBe(g.edgeLength(e.id));
+      expect(restored.edgeLength(e.id)).not.toBe(0);
+    }
+  });
+
+  it('fromTransfer 支持空图，addEdge 仍校验缺失端点', () => {
+    const empty = new Graph(new Map(), []);
+    const restored = Graph.fromTransfer(empty.toTransfer());
+    expect(restored.nodeCount).toBe(0);
+    expect(restored.edgeCount).toBe(0);
+    expect(() => restored.addEdge(edge(1, 123, 456))).toThrow('addEdge 端点不存在');
+  });
 });

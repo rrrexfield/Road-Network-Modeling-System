@@ -1,4 +1,14 @@
-import type { NetworkEditResponse, NodeUpsertRequest, TopologyStats, WayUpsertRequest } from '@gisalgo/shared';
+import type {
+  NetworkBatchOperation,
+  NetworkEditResponse,
+  NetworkNodeDetail,
+  NetworkWayDetail,
+  NearestNetworkNodeResponse,
+  NodeUpsertRequest,
+  TopologyStats,
+  WayProperties,
+  WayUpsertRequest,
+} from '@gisalgo/shared';
 import { Graph, computeTopologyStats } from '../graph/index.js';
 import {
   fromLoadedNetwork,
@@ -8,6 +18,8 @@ import {
 } from '../io/index.js';
 import type { StatsInput } from '../weights/index.js';
 import { TRAVEL_MODES, type ModalRuntimeRegistry } from './modal-runtime.js';
+import { runRebuildJob, type RebuiltGraphBundle } from './network-jobs.js';
+import { findNearestNodeIndexed } from './node-snap-index.js';
 
 /** 可由编辑/导入在运行时替换的计数(与 routes.ts 的 NetworkCounts 结构一致)。 */
 export interface MutableNetworkCounts {
@@ -43,17 +55,23 @@ export class NetworkEditError extends Error {
   }
 }
 
+function wayHighwayMap(wayProps: Map<number, WayProperties>): Map<number, string> {
+  return new Map([...wayProps].map(([wayId, way]) => [wayId, way.highway]));
+}
+
 /**
  * 进程内路网运行时(作业四 issue #81)。
  *
  * 维护当前 `NetworkDocument` 与 generation，负责编辑/导入后的全量重建与原子替换：
  * 先完成 `rebuildNetworkTopology`、`Graph` 与拓扑统计构建，成功后再替换共享对象，
  * 清空 `ModalRuntimeRegistry` 缓存并递增 generation；失败时保持旧路网不变。
+ * HTTP 路由使用异步版本在后台 worker 构建，并用 Promise 队列串行化并发变更。
  */
 export class NetworkRuntime {
   private currentDocument: NetworkDocument;
   private generationValue = 0;
   private topologyStatsValue: TopologyStats;
+  private mutationTail: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly bindings: NetworkRuntimeBindings) {
     this.currentDocument = fromLoadedNetwork(bindings.network);
@@ -104,20 +122,163 @@ export class NetworkRuntime {
   }
 
   /**
-   * 用新的完整文档全量重建并替换运行时。
-   *
+   * 用新的完整文档全量重建并替换运行时（同步主线程版，供单测与兜底）。
    * @throws 重建失败时抛出，当前内存状态与 generation 保持不变。
    */
   applyDocument(document: NetworkDocument): NetworkEditResponse {
     const rebuilt = rebuildNetworkTopology(document);
-    const loaded = rebuilt.loaded;
-    const topology = rebuilt.base;
-    const graph = new Graph(topology.nodes, topology.edges);
-    const topologyStats = computeTopologyStats(graph);
-    const wayHighway = new Map([...topology.ways].map(([wayId, way]) => [wayId, way.highway]));
+    const graph = new Graph(rebuilt.base.nodes, rebuilt.base.edges);
+    const bundle: RebuiltGraphBundle = {
+      loaded: rebuilt.loaded,
+      graph,
+      topologyStats: computeTopologyStats(graph),
+      topologyNodes: rebuilt.base.nodes,
+      wayProps: rebuilt.base.ways,
+    };
+    return this.commitBundle(bundle, document.turns);
+  }
 
-    // 所有构建已成功；以下为同步替换，不再有可失败步骤。
+  /** 异步全量重建并替换：计算在后台 worker 执行，不阻塞主线程事件循环。 */
+  applyDocumentAsync(document: NetworkDocument): Promise<NetworkEditResponse> {
+    return this.runExclusive(() => this.applyDocumentUnlocked(document));
+  }
+
+  /** 节点详情与引用道路列表（画布编辑与删除影响范围提示）。 */
+  getNodeDetail(nodeId: number): NetworkNodeDetail {
+    const point = this.currentDocument.nodes.get(nodeId);
+    if (point === undefined) throw new NetworkEditError(404, `节点不存在: ${nodeId}`);
+    const referencingWays = this.currentDocument.ways
+      .filter((way) => way.nds.includes(nodeId))
+      .map((way) => ({
+        wayId: way.id,
+        highway: way.highway,
+        ...(way.name !== undefined ? { name: way.name } : {}),
+      }));
+    return {
+      nodeId,
+      lon: point[1],
+      lat: point[0],
+      tags: (this.currentDocument.nodeTags.get(nodeId) ?? []).map((tag) => ({ ...tag })),
+      referencingWays,
+    };
+  }
+
+  /** 道路详情与折点坐标（替代前端全量导出读取 nds 的做法）。 */
+  getWayDetail(wayId: number): NetworkWayDetail {
+    const way = this.currentDocument.ways.find((item) => item.id === wayId);
+    if (way === undefined) throw new NetworkEditError(404, `道路不存在: ${wayId}`);
+    const positions = way.nds.map((nodeId): [number, number] | null => {
+      const p = this.currentDocument.nodes.get(nodeId);
+      return p === undefined ? null : [p[1], p[0]];
+    });
+    return {
+      wayId: way.id,
+      highway: way.highway,
+      ...(way.name !== undefined ? { name: way.name } : {}),
+      tags: { ...way.tags },
+      nds: [...way.nds],
+      positions,
+    };
+  }
+
+  /** 基础图最近任意节点（空间网格索引；不限路口度），超出阈值返回 null。 */
+  findNearestNode(
+    lon: number,
+    lat: number,
+    maxDistanceM: number,
+  ): NearestNetworkNodeResponse | null {
+    const found = findNearestNodeIndexed(this.bindings.pathDeps.graph, lon, lat, maxDistanceM);
+    if (found === null) return null;
+    return {
+      nodeId: found.nodeId,
+      position: [found.lon, found.lat],
+      distanceMeters: found.distanceMeters,
+    };
+  }
+
+  /** 创建/更新节点；坐标为 WGS84 经纬度。 */
+  upsertNode(nodeId: number, input: NodeUpsertRequest): NetworkEditResponse {
+    return this.applyDocument(this.buildUpsertNodeDocument(nodeId, input));
+  }
+
+  upsertNodeAsync(nodeId: number, input: NodeUpsertRequest): Promise<NetworkEditResponse> {
+    return this.runExclusive(() =>
+      this.applyDocumentUnlocked(this.buildUpsertNodeDocument(nodeId, input)),
+    );
+  }
+
+  /** 删除节点；仍被任何道路引用时返回 409，避免产生悬空引用。 */
+  deleteNode(nodeId: number): NetworkEditResponse {
+    return this.applyDocument(this.buildDeleteNodeDocument(nodeId));
+  }
+
+  deleteNodeAsync(nodeId: number): Promise<NetworkEditResponse> {
+    return this.runExclusive(() =>
+      this.applyDocumentUnlocked(this.buildDeleteNodeDocument(nodeId)),
+    );
+  }
+
+  /** 创建/更新道路；全部 nds 节点必须已存在。 */
+  upsertWay(wayId: number, input: WayUpsertRequest): NetworkEditResponse {
+    return this.applyDocument(this.buildUpsertWayDocument(wayId, input));
+  }
+
+  upsertWayAsync(wayId: number, input: WayUpsertRequest): Promise<NetworkEditResponse> {
+    return this.runExclusive(() =>
+      this.applyDocumentUnlocked(this.buildUpsertWayDocument(wayId, input)),
+    );
+  }
+
+  /** 删除道路；不存在返回 404。 */
+  deleteWay(wayId: number): NetworkEditResponse {
+    return this.applyDocument(this.buildDeleteWayDocument(wayId));
+  }
+
+  deleteWayAsync(wayId: number): Promise<NetworkEditResponse> {
+    return this.runExclusive(() =>
+      this.applyDocumentUnlocked(this.buildDeleteWayDocument(wayId)),
+    );
+  }
+
+  /**
+   * 批量原子编辑：整批按给定顺序应用到副本后统一做最终引用校验，
+   * 只重建一次、只递增一次 generation；任一步失败旧运行时完全不变。
+   */
+  applyBatchAsync(operations: readonly NetworkBatchOperation[]): Promise<NetworkEditResponse> {
+    return this.runExclusive(async () => {
+      if (operations.length === 0) {
+        throw new NetworkEditError(400, '批量操作列表不能为空');
+      }
+      const document = this.cloneDocument();
+      applyOperationsToDocument(document, operations);
+      validateFinalDocument(document, operations);
+      return this.applyDocumentUnlocked(document);
+    });
+  }
+
+  private runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.mutationTail.then(fn, fn);
+    this.mutationTail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async applyDocumentUnlocked(document: NetworkDocument): Promise<NetworkEditResponse> {
+    const bundle = await runRebuildJob(document);
+    return this.commitBundle(bundle, document.turns);
+  }
+
+  /** 所有构建已在 worker 或主线程成功后，唯一执行原子替换的代码路径。 */
+  private commitBundle(
+    bundle: RebuiltGraphBundle,
+    turns: NetworkDocument['turns'],
+  ): NetworkEditResponse {
+    const { loaded, graph, topologyStats, topologyNodes, wayProps } = bundle;
+    const wayHighway = wayHighwayMap(wayProps);
     this.bindings.modal?.replace(loaded);
+
     const network = this.bindings.network;
     network.meta = loaded.meta;
     network.nodes = loaded.nodes;
@@ -133,17 +294,17 @@ export class NetworkRuntime {
 
     const statsInput = this.bindings.statsInput;
     if (statsInput !== undefined) {
-      statsInput.nodes = topology.nodes;
-      statsInput.edges = topology.edges;
+      statsInput.nodes = topologyNodes;
+      statsInput.edges = [...graph.edges()];
       statsInput.wayHighway = wayHighway;
-      statsInput.ways = topology.ways;
+      statsInput.ways = wayProps;
       statsInput.edgeLength = (edge) => graph.edgeLength(edge.id);
     }
 
     const counts = this.bindings.counts;
     counts.nodeCount = graph.nodeCount;
     counts.edgeCount = graph.edgeCount;
-    counts.wayCount = topology.ways.size;
+    counts.wayCount = wayProps.size;
 
     this.topologyStatsValue = topologyStats;
     this.currentDocument = {
@@ -153,25 +314,23 @@ export class NetworkRuntime {
       relations: loaded.relations,
       transferPoints: loaded.transferPoints,
       dataWarnings: loaded.dataWarnings,
-      ...(document.turns === undefined ? {} : { turns: document.turns }),
+      ...(turns === undefined ? {} : { turns }),
     };
     this.generationValue += 1;
     return this.summary();
   }
 
-  /** 创建/更新节点；坐标为 WGS84 经纬度。 */
-  upsertNode(nodeId: number, input: NodeUpsertRequest): NetworkEditResponse {
+  private buildUpsertNodeDocument(nodeId: number, input: NodeUpsertRequest): NetworkDocument {
     const document = this.cloneDocument();
     document.nodes.set(nodeId, [input.lat, input.lon]);
     if (input.tags !== undefined) {
       if (input.tags.length === 0) document.nodeTags.delete(nodeId);
       else document.nodeTags.set(nodeId, input.tags.map(({ k, v }) => ({ k, v })));
     }
-    return this.applyDocument(document);
+    return document;
   }
 
-  /** 删除节点；仍被任何道路引用时返回 409，避免产生悬空引用。 */
-  deleteNode(nodeId: number): NetworkEditResponse {
+  private buildDeleteNodeDocument(nodeId: number): NetworkDocument {
     if (!this.currentDocument.nodes.has(nodeId)) {
       throw new NetworkEditError(404, `节点不存在: ${nodeId}`);
     }
@@ -187,36 +346,26 @@ export class NetworkRuntime {
     const document = this.cloneDocument();
     document.nodes.delete(nodeId);
     document.nodeTags.delete(nodeId);
-    return this.applyDocument(document);
+    return document;
   }
 
-  /** 创建/更新道路；全部 nds 节点必须已存在。 */
-  upsertWay(wayId: number, input: WayUpsertRequest): NetworkEditResponse {
+  private buildUpsertWayDocument(wayId: number, input: WayUpsertRequest): NetworkDocument {
     const missing = [...new Set(input.nds.filter((id) => !this.currentDocument.nodes.has(id)))];
     if (missing.length > 0) {
       throw new NetworkEditError(400, `道路端点节点不存在: ${missing.join(', ')}`);
     }
     const document = this.cloneDocument();
-    const way = {
-      id: wayId,
-      highway: input.highway,
-      tags: { ...(input.tags ?? {}) },
-      nds: [...input.nds],
-      ...(input.name === undefined ? {} : { name: input.name }),
-    };
-    const index = document.ways.findIndex((item) => item.id === wayId);
-    if (index >= 0) document.ways[index] = way;
-    else document.ways.push(way);
-    return this.applyDocument(document);
+    upsertWayInDocument(document, wayId, input);
+    return document;
   }
 
-  /** 删除道路；不存在返回 404。 */
-  deleteWay(wayId: number): NetworkEditResponse {
-    const index = this.currentDocument.ways.findIndex((way) => way.id === wayId);
-    if (index < 0) throw new NetworkEditError(404, `道路不存在: ${wayId}`);
+  private buildDeleteWayDocument(wayId: number): NetworkDocument {
+    if (!this.currentDocument.ways.some((item) => item.id === wayId)) {
+      throw new NetworkEditError(404, `道路不存在: ${wayId}`);
+    }
     const document = this.cloneDocument();
-    document.ways.splice(index, 1);
-    return this.applyDocument(document);
+    document.ways = document.ways.filter((item) => item.id !== wayId);
+    return document;
   }
 
   /** 复制当前业务数据以便编辑；丢弃 meta/geojson 缓存，由重建重新生成。 */
@@ -237,6 +386,78 @@ export class NetworkRuntime {
         : { dataWarnings: [...document.dataWarnings] }),
       ...(document.turns === undefined ? {} : { turns: document.turns }),
     };
+  }
+}
+
+function upsertWayInDocument(
+  document: NetworkDocument,
+  wayId: number,
+  input: WayUpsertRequest,
+): void {
+  const way = {
+    id: wayId,
+    highway: input.highway,
+    tags: { ...(input.tags ?? {}) },
+    nds: [...input.nds],
+    ...(input.name === undefined ? {} : { name: input.name }),
+  };
+  const index = document.ways.findIndex((item) => item.id === wayId);
+  if (index >= 0) document.ways[index] = way;
+  else document.ways.push(way);
+}
+
+function applyOperationsToDocument(
+  document: NetworkDocument,
+  operations: readonly NetworkBatchOperation[],
+): void {
+  for (const op of operations) {
+    if (op.op === 'upsertNode') {
+      document.nodes.set(op.nodeId, [op.input.lat, op.input.lon]);
+      if (op.input.tags !== undefined) {
+        if (op.input.tags.length === 0) document.nodeTags.delete(op.nodeId);
+        else document.nodeTags.set(op.nodeId, op.input.tags.map(({ k, v }) => ({ k, v })));
+      }
+    } else if (op.op === 'deleteNode') {
+      if (!document.nodes.has(op.nodeId)) {
+        throw new NetworkEditError(404, `节点不存在: ${op.nodeId}`);
+      }
+      document.nodes.delete(op.nodeId);
+      document.nodeTags.delete(op.nodeId);
+    } else if (op.op === 'upsertWay') {
+      upsertWayInDocument(document, op.wayId, op.input);
+    } else {
+      if (!document.ways.some((item) => item.id === op.wayId)) {
+        throw new NetworkEditError(404, `道路不存在: ${op.wayId}`);
+      }
+      document.ways = document.ways.filter((item) => item.id !== op.wayId);
+    }
+  }
+}
+
+function validateFinalDocument(
+  document: NetworkDocument,
+  operations: readonly NetworkBatchOperation[],
+): void {
+  const deletedNodeIds = new Set(
+    operations.filter((op) => op.op === 'deleteNode').map((op) => op.nodeId),
+  );
+  for (const way of document.ways) {
+    if (way.nds.length < 2) {
+      throw new NetworkEditError(400, `道路 ${way.id} 的节点数必须至少为 2`);
+    }
+    const missing = [...new Set(way.nds.filter((id) => !document.nodes.has(id)))];
+    if (missing.length === 0) continue;
+    const deletedRefs = missing.filter((id) => deletedNodeIds.has(id));
+    if (deletedRefs.length > 0) {
+      const referencing = document.ways
+        .filter((item) => deletedRefs.some((id) => item.nds.includes(id)))
+        .map((item) => item.id);
+      throw new NetworkEditError(
+        409,
+        `删除节点后仍被道路引用: ${referencing.join(', ')}（缺失节点 ${missing.join(', ')}）`,
+      );
+    }
+    throw new NetworkEditError(400, `道路 ${way.id} 的端点节点不存在: ${missing.join(', ')}`);
   }
 }
 

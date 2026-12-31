@@ -108,8 +108,8 @@ export function createStatsPanel(): StatsPanelHandle {
     element(
       'p',
       'gis-placeholder__text',
-      '属性完整率需要服务端提供 way 标签表后方可统计(issue #23)。' +
-        '接入前本区不显示任何数值——没有数据不等于完整率是 0。',
+      '属性完整率需由服务端提供道路标签表后统计。' +
+        '未提供时本区不显示数值——没有数据不等于完整率是 0。',
     ),
   );
   completenessCard.body.append(completenessPlaceholder);

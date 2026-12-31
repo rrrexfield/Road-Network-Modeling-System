@@ -8,3 +8,5 @@ export type {
   NetworkSelection,
 } from './network-editor.js';
 export { createNetworkSelectionLayers } from './network-selection-layer.js';
+export { createCanvasEditor } from './canvas-editor.js';
+export type { CanvasEditorHandle, CanvasEditorOptions } from './canvas-editor.js';

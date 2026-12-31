@@ -2,16 +2,33 @@ import type { RoadEdge } from '@gisalgo/shared';
 
 const EARTH_RADIUS_M = 6371000;
 
-/** 两点球面距离（米），Haversine 公式。入参为 [lat, lon]。 */
-export function haversine(a: readonly [number, number], b: readonly [number, number]): number {
+/** Haversine 数值核心：与 haversine 完全相同的运算顺序，避免构造临时坐标数组。 */
+function haversineCoords(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const toRad = (d: number): number => (d * Math.PI) / 180;
-  const dLat = toRad(b[0] - a[0]);
-  const dLon = toRad(b[1] - a[1]);
-  const la1 = toRad(a[0]);
-  const la2 = toRad(b[0]);
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const la1 = toRad(lat1);
+  const la2 = toRad(lat2);
   const s =
     Math.sin(dLat / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dLon / 2) ** 2;
   return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(s));
+}
+
+/** 两点球面距离（米），Haversine 公式。入参为 [lat, lon]。 */
+export function haversine(a: readonly [number, number], b: readonly [number, number]): number {
+  return haversineCoords(a[0], a[1], b[0], b[1]);
+}
+
+/** 图结构跨线程传输快照（结构化克隆 TypedArray，节点 id 用 Float64 容纳超大 OSM id）。 */
+export interface GraphTransferData {
+  nodeIds: Float64Array;
+  lat: Float32Array;
+  lon: Float32Array;
+  edgeIds: Float64Array;
+  edgeFrom: Int32Array;
+  edgeTo: Int32Array;
+  edgeWayIds: Float64Array;
+  edgeLen: Float64Array;
 }
 
 /**
@@ -33,11 +50,11 @@ export class Graph {
   private edgeLen = new Map<number, number>();
 
   constructor(
-    nodes: ReadonlyMap<number, readonly [number, number]>,
-    edges: readonly RoadEdge[],
+    nodes?: ReadonlyMap<number, readonly [number, number]>,
+    edges?: readonly RoadEdge[],
   ) {
-    for (const [id, coord] of nodes) this.addNode(id, coord);
-    for (const e of edges) this.addEdge(e);
+    if (nodes) for (const [id, coord] of nodes) this.addNode(id, coord);
+    if (edges) for (const e of edges) this.addEdge(e);
   }
 
   get nodeCount(): number {
@@ -126,7 +143,17 @@ export class Graph {
     if (list === undefined) this.outAdj.set(edge.from, [edge]);
     else list.push(edge);
     this.inDeg.set(edge.to, (this.inDeg.get(edge.to) ?? 0) + 1);
-    this.edgeLen.set(edge.id, haversine(this.coordinates(edge.from)!, this.coordinates(edge.to)!));
+    const fromIdx = this.nodeIndex.get(edge.from)!;
+    const toIdx = this.nodeIndex.get(edge.to)!;
+    this.edgeLen.set(
+      edge.id,
+      haversineCoords(
+        this.lat[fromIdx]!,
+        this.lon[fromIdx]!,
+        this.lat[toIdx]!,
+        this.lon[toIdx]!,
+      ),
+    );
   }
 
   removeEdge(edgeId: number): boolean {
@@ -142,6 +169,66 @@ export class Graph {
     const deg = this.inDeg.get(edge.to);
     if (deg !== undefined) this.inDeg.set(edge.to, deg - 1);
     return true;
+  }
+
+  /** 导出 TypedArray 传输快照；坐标与边长保持内部原值，往返后逐位一致。 */
+  toTransfer(): GraphTransferData {
+    const n = this.nodeIndex.size;
+    const nodeIds = new Float64Array(n);
+    const lat = new Float32Array(n);
+    const lon = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      nodeIds[i] = this.ids[i]!;
+      lat[i] = this.lat[i]!;
+      lon[i] = this.lon[i]!;
+    }
+    const m = this.edgesById.size;
+    const edgeIds = new Float64Array(m);
+    const edgeFrom = new Int32Array(m);
+    const edgeTo = new Int32Array(m);
+    const edgeWayIds = new Float64Array(m);
+    const edgeLen = new Float64Array(m);
+    let j = 0;
+    for (const e of this.edgesById.values()) {
+      edgeIds[j] = e.id;
+      edgeFrom[j] = this.nodeIndex.get(e.from)!;
+      edgeTo[j] = this.nodeIndex.get(e.to)!;
+      edgeWayIds[j] = e.wayId;
+      edgeLen[j] = this.edgeLen.get(e.id)!;
+      j++;
+    }
+    return { nodeIds, lat, lon, edgeIds, edgeFrom, edgeTo, edgeWayIds, edgeLen };
+  }
+
+  /** 由传输快照直接重建内部索引与邻接表，跳过 Haversine 重算与坐标元组分配。 */
+  static fromTransfer(data: GraphTransferData): Graph {
+    const g = new Graph();
+    const n = data.nodeIds.length;
+    for (let i = 0; i < n; i++) {
+      const id = data.nodeIds[i]!;
+      g.nodeIndex.set(id, i);
+      g.ids.push(id);
+    }
+    g.lat = data.lat.slice();
+    g.lon = data.lon.slice();
+    const m = data.edgeIds.length;
+    for (let j = 0; j < m; j++) {
+      const from = g.ids[data.edgeFrom[j]!]!;
+      const to = g.ids[data.edgeTo[j]!]!;
+      const edge: RoadEdge = {
+        id: data.edgeIds[j]!,
+        from,
+        to,
+        wayId: data.edgeWayIds[j]!,
+      };
+      g.edgesById.set(edge.id, edge);
+      const list = g.outAdj.get(from);
+      if (list === undefined) g.outAdj.set(from, [edge]);
+      else list.push(edge);
+      g.inDeg.set(to, (g.inDeg.get(to) ?? 0) + 1);
+      g.edgeLen.set(edge.id, data.edgeLen[j]!);
+    }
+    return g;
   }
 
   private grow(minSize: number): void {
