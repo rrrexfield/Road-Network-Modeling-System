@@ -1,5 +1,11 @@
 # AI 使用日志
 
+## 2026-12-31 A A* 回放改为按边展示（本地）
+
+| 日期 | 工具 | 用途与 Prompt 摘要 | 采纳程度 | 修改说明 | 理解自评(1–5) | 关联提交 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-31 | Claude Code | 用户提出「A* 的搜索动画现在显示的是节点，能不能做成按边来显示，这样更直观」 | 已审核 | 先核查 `shared` 契约与后端：`steps[].edgeId` 与 `frontiers[].top[].edgeId` 均已存在，`search-trace-geometry.ts` 已按 edgeId 建几何，无需改后端或契约。根因在前端图层：已扩展边 `LineLayer` 只有 1.5px 宽且 alpha=34（13%）几乎不可见，上面却叠了访问节点圆点；Frontier 只画了 `edge.to` 圆环根本没画边线。改 `web/src/replay/search-replay-layers.ts`：去掉 visited-nodes 与 current-node 圆点层；已扩展边改 alpha 128 / 2.4px 蓝线；Frontier 改画边线（青色 3.4px + 柔光晕 9px，图层 id 沿用 `search-replay-frontier`）；当前扩展边改亮橙色 5.5px 粗线 + 光晕 + 末端 32% 亮段指方向（LineLayer 不支持 capRounded 已按类型修正；不用像素外缩没的多边形箭头）；图例改四个线段色块并加「当前扩展边」，进度文案改边数。从已合入 PR #100 的最新 `main`（`f8d5f1f`）新切分支 `feature/astar-edge-replay`（用户要求涉及 E 的 replay 目录，依据该指令修改），新增 `search-replay-layers.test.ts`。浏览器实测示例 A* 回放（1,877 步）：城市级蓝色扩展波前清晰，放大到街区尺度蓝色已扩展边、青色 Frontier 光晕边与亮橙当前边层次清楚，全程无圆点。四门禁：typecheck / lint / build 通过；Vitest 在默认全并发下两次被 B 的 `astar.test.ts` 10 万边单次查询 <1000ms 墙钟烟测卡住（1439ms），排查发现本机有十余个外部 `dl-rhga` 进程满载占用 CPU（非本次启动，未动它们），单独跑 `astar.test.ts`（11/11）与 `npx vitest run --maxWorkers=4` 全量均通过（88 文件 87 通过 1 跳过；654 项 653 通过 1 基准跳过），未改 B 的测试阈值。按惯例未 commit。 | 已审核 | feature/astar-edge-replay（本分支提交，经 PR 合入 main） |
+
 ## 2026-12-31 A 按拥堵着色异常排查与修复（本地）
 
 | 日期 | 工具 | 用途与 Prompt 摘要 | 采纳程度 | 修改说明 | 理解自评(1–5) | 关联提交 |
