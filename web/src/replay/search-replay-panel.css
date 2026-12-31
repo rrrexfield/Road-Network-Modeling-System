@@ -121,16 +121,20 @@
 }
 
 .search-replay__swatch--visited {
-  background: #4f9fe7;
+  height: 3.5px;
+  background: rgb(66 152 245 / 0.75);
 }
 .search-replay__swatch--frontier {
-  width: 9px;
-  height: 9px;
-  background: rgba(164, 216, 255, 0.16);
-  border: 1.5px solid #e1f2ff;
-  box-sizing: border-box;
+  height: 4px;
+  background: #58e0ff;
+  box-shadow: 0 0 6px rgb(64 214 255 / 0.6);
+}
+.search-replay__swatch--current {
+  height: 5px;
+  background: #ff8c30;
 }
 .search-replay__swatch--path {
+  height: 5px;
   background: #f2c66d;
 }
 

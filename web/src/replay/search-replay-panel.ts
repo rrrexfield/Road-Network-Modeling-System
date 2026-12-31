@@ -58,7 +58,7 @@ export function createSearchReplayPanel(
   root.hidden = true;
   const head = el('div', 'search-replay__head');
   const title = el('h2', 'search-replay__title', 'A* 搜索回放');
-  const source = el('span', 'search-replay__source', '原图采样轨迹');
+  const source = el('span', 'search-replay__source', '原图轨迹 · 按边回放');
   const close = el('button', 'search-replay__close', '×');
   close.type = 'button';
   close.title = '关闭回放';
@@ -99,8 +99,9 @@ export function createSearchReplayPanel(
 
   const legend = el('div', 'search-replay__legend');
   for (const [className, label] of [
-    ['visited', '已访问'],
-    ['frontier', 'Frontier 边界'],
+    ['visited', '已扩展边'],
+    ['frontier', 'Frontier 候选边'],
+    ['current', '当前扩展边'],
     ['path', '最终路径'],
   ] as const) {
     const item = el('span', 'search-replay__legend-item');
@@ -158,7 +159,7 @@ export function createSearchReplayPanel(
       currentText.textContent = 'Frontier 队列 0';
       costText.textContent = `耗时 ${trace.elapsedMs.toFixed(1)} ms`;
     } else {
-      progressText.textContent = `采样步骤 ${frame.step.step.toLocaleString()} / ${totalSampled.toLocaleString()} · 总扩展 ${trace.expandedEdges.toLocaleString()}`;
+      progressText.textContent = `已回放边 ${(frame.index + 1).toLocaleString()} / ${totalSampled.toLocaleString()} · 全程共扩展 ${trace.expandedEdges.toLocaleString()} 条`;
       const snapshot = frame.frontier;
       currentText.textContent =
         snapshot === null

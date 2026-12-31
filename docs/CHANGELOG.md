@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Changed(A* 搜索回放按边展示,本地分支 `feature/astar-edge-replay`)
+
+- `web/src/replay/search-replay-layers.ts`：原先已扩展边线宽仅 1.5px 且透明度为 34/255（约 13%）几乎看不见，而节点圆点与不透明描边 Frontier 圆环占据主要视觉，Frontier 甚至没有画边线，看起来全是节点。现改为纯按边展示：①「已扩展边」蓝色线段宽 2.4px、alpha 128，去掉访问节点圆点层；②「Frontier 候选边」直接画候选边线段（3.4px 青色亮线 + 9px 柔光晕），不再用圆点代替边；③「当前扩展边」用亮橙色 5.5px 粗线 + 13px 柔光晕 + 末端 32% 浅色亮段标示扩展方向（不用随地图缩放缩没的多边形箭头），与金黄最终路径区分；④最终路径层保持不变。
+- `web/src/replay/search-replay-panel.ts` / `.css`：图例改为「已扩展边 / Frontier 候选边 / 当前扩展边 / 最终路径」四个线段色块；进度文案改为「已回放边 X / Y · 全程共扩展 N 条」，直观对应边数。新增 `search-replay-layers.test.ts` 断言边线图层与透明度、无节点圆点层。
+
 ### Added / Changed(作业四 A 侧整合:四模式工作台、画布直编与服务端 worker 卸载)
 
 > 本批跨 A/B/E/D 与 `shared/` 目录的改动依据用户（A 组长）明确指令「把以上内容（除了状态不可复现）全部修复」执行，合并 PR 仍需按 CODEOWNERS 对应 owner 评审。
