@@ -297,8 +297,8 @@ export function createCanvasEditor(options: CanvasEditorOptions): CanvasEditorHa
     } else if (tool === 'draw-way') {
       hint.textContent =
         drawingPoints.length === 0
-          ? '画路：单击放置折点（靠近已有节点会自动吸附），双击或 Enter 结束一条道路。'
-          : `已放 ${drawingPoints.length} 个折点：继续单击加点，或点「完成画线」（Enter）。`;
+          ? '画路：单击放置折点（靠近已有节点会自动吸附），双击、右键或 Enter 结束一条道路。'
+          : `已放 ${drawingPoints.length} 个折点：继续单击加点，或点「完成画线」（Enter / 右键）。`;
     } else if (tool === 'add-node') hint.textContent = '加点：在地图上连续单击即可放置新节点（Esc 退出工具）。';
     else if (tool === 'delete') hint.textContent = '删除：点击道路或节点标记为删除（加入草稿后仍可撤销）。';
     else hint.textContent = '选择：点击道路改名称/等级，或点击节点后用鼠标拖动手柄移动位置。';
@@ -461,8 +461,10 @@ export function createCanvasEditor(options: CanvasEditorOptions): CanvasEditorHa
       toast('一条路至少需要 2 个不同的折点，请继续点击加点', 'error');
       return;
     }
+    hoverPoint = null;
     finishFormVisible = true;
     renderChrome();
+    options.onLayersChange();
   }
 
   function finishDrawing(): boolean {
@@ -721,7 +723,12 @@ export function createCanvasEditor(options: CanvasEditorOptions): CanvasEditorHa
       options.onLayersChange();
       return;
     }
-    if (options.isActive() && options.getTool() === 'draw-way' && drawingPoints.length > 0) {
+    if (
+      options.isActive() &&
+      options.getTool() === 'draw-way' &&
+      !finishFormVisible &&
+      drawingPoints.length > 0
+    ) {
       hoverPoint = [event.lngLat.lng, event.lngLat.lat];
       options.onLayersChange();
     }
@@ -733,9 +740,25 @@ export function createCanvasEditor(options: CanvasEditorOptions): CanvasEditorHa
     openFinishForm();
   }
 
+  /** 右键结束画路：保留折点并打开完成表单，同时断开鼠标跟随预览。 */
+  function handleContextMenu(event: MapMouseEvent): void {
+    if (!options.isActive() || options.getTool() !== 'draw-way') return;
+    if (drawingPoints.length === 0 && !finishFormVisible) return;
+    event.preventDefault();
+    hoverPoint = null;
+    if (drawingPoints.length >= 2) {
+      openFinishForm();
+      return;
+    }
+    resetDrawing();
+    options.onToolChange('select');
+    toast('已退出画路：不足 2 个不同折点，未生成道路', 'info');
+  }
+
   options.map.on('mousedown', handleMouseDown);
   options.map.on('mousemove', handleMouseMove);
   options.map.on('dblclick', handleDoubleClick);
+  options.map.on('contextmenu', handleContextMenu);
 
   async function captureInverse(ops: NetworkBatchOperation[]): Promise<NetworkBatchOperation[]> {
     const draft = session.getState();
@@ -1002,7 +1025,12 @@ export function createCanvasEditor(options: CanvasEditorOptions): CanvasEditorHa
 
     // 正在画的道路橡皮筋折线
     const drawingPath = drawingPoints.map((p) => positionOf(p.nodeId) ?? p.position);
-    if (hoverPoint !== null && drawingPath.length > 0 && options.getTool() === 'draw-way') {
+    if (
+      hoverPoint !== null &&
+      drawingPath.length > 0 &&
+      options.getTool() === 'draw-way' &&
+      !finishFormVisible
+    ) {
       drawingPath.push(hoverPoint);
     }
     if (drawingPath.length >= 2) {
@@ -1145,6 +1173,7 @@ export function createCanvasEditor(options: CanvasEditorOptions): CanvasEditorHa
       options.map.off('mousedown', handleMouseDown);
       options.map.off('mousemove', handleMouseMove);
       options.map.off('dblclick', handleDoubleClick);
+      options.map.off('contextmenu', handleContextMenu);
       window.removeEventListener('mouseup', handleWindowMouseUp);
       options.map.dragPan.enable();
       if (options.map.doubleClickZoom) options.map.doubleClickZoom.enable();
